@@ -1,0 +1,62 @@
+name: 百大历史补录
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/history.yml'
+      - 'scripts/power_up.json'
+      - 'scripts/backfill.py'
+permissions:
+  contents: write
+concurrency:
+  group: creator-history
+  cancel-in-progress: false
+jobs:
+  history:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet bilibili-api-python==17.4.2 aiohttp
+      - name: Scan public uploads and persist checkpoints
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          file="data/history-$SHARD.json"
+          save_checkpoint() {
+            if [ ! -f history-result.json ]; then return; fi
+            cp history-result.json "$file"
+            git add "$file"
+            if git diff --cached --quiet; then return; fi
+            git commit -m "百大投稿补录进度 $SHARD"
+            for attempt in 1 2 3 4; do
+              git fetch origin main
+              git rebase origin/main
+              if git push origin HEAD:main; then return; fi
+              sleep 5
+            done
+            exit 1
+          }
+          timeout 315m python -u scripts/backfill.py "$SHARD" &
+          worker=$!
+          next_save=60
+          while kill -0 "$worker" 2>/dev/null; do
+            sleep 60
+            if (( SECONDS >= next_save )); then
+              save_checkpoint
+              next_save=$((SECONDS + 600))
+            fi
+          done
+          save_checkpoint
+          wait "$worker"

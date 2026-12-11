@@ -2,9 +2,11 @@
 import asyncio
 import json
 import time
+from pathlib import Path
 
 from bilibili_api import user, video
-from collect import PATH, POWER_UP, excluded, fetch
+from collect import PATH, excluded, fetch
+import sys
 
 
 def seconds(length):
@@ -14,7 +16,7 @@ def seconds(length):
     return result
 
 
-async def scan(mid, catalog):
+async def scan(mid, catalog, progress):
     account = user.User(mid)
     seen = set()
     page = 1
@@ -66,24 +68,41 @@ async def scan(mid, catalog):
         print(mid, type(exc).__name__, str(exc)[:120])
         return False
     finally:
+        progress[str(mid)] = dict(scanned=len(seen), expected=expected, unresolved=missing,
+                                  added=added, complete=False)
         print(f"UID {mid}: scanned {len(seen)}/{expected}, added {added}, unresolved {missing}", flush=True)
     return len(seen) == expected and not missing
 
 
 async def main():
-    snapshot = json.loads(PATH.read_text(encoding="utf-8"))
-    catalog = {v["bvid"]: v for v in snapshot["videos"]}
-    before = len(catalog)
-    completed = 0
-    for pair in POWER_UP.values():
-        for mid in pair:
-            if await scan(mid, catalog):
-                completed += 1
-    if len(catalog) > before:
-        snapshot["videos"] = sorted(catalog.values(), key=lambda v: v["published"], reverse=True)
-        snapshot["updated"] = int(time.time())
-        PATH.write_text(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"Full scans: {completed}/{sum(map(len, POWER_UP.values()))}, added {len(catalog)-before}")
+    shard = int(sys.argv[1])
+    roster = json.loads((PATH.parents[1] / "scripts/power_up.json").read_text(encoding="utf-8"))
+    selected = [r for r in roster if r["mid"] % 4 == shard]
+    selected.sort(key=lambda r: r["mid"] != 3816626)
+    target = PATH.with_name(f"history-{shard}.json")
+    archive = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+    progress = archive.setdefault("progress", {})
+    catalog = {v["bvid"]: v for v in archive.get("videos", [])}
+    base = set()
+    for path in (PATH, PATH.with_name("archive.json")):
+        for v in json.loads(path.read_text(encoding="utf-8"))["videos"]:
+            if v["bvid"] not in catalog:
+                base.add(v["bvid"])
+                catalog[v["bvid"]] = v
+    for creator in selected:
+        mid = creator["mid"]
+        if progress.get(str(mid), {}).get("complete"):
+            continue
+        complete = await scan(mid, catalog, progress)
+        progress[str(mid)]["complete"] = complete
+        archive["videos"] = [v for k, v in catalog.items() if k not in base]
+        archive["updated"] = int(time.time())
+        output = Path("history-result.json")
+        tmp = output.with_suffix(".tmp")
+        tmp.write_text(json.dumps(archive, ensure_ascii=False, separators=(",", ":")) + "\n",
+                       encoding="utf-8")
+        tmp.replace(output)
+    print("Completed", sum(x["complete"] for x in progress.values()), "of", len(selected))
 
 
 if __name__ == "__main__":

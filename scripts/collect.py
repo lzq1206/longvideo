@@ -204,8 +204,25 @@ def main():
             break
     sources.extend(related)
     rotation = snapshot.get("power_up_rotation", 0)
-    creators = {f"power-up/{year}": mids[rotation % len(mids)]
-                for year, mids in POWER_UP.items()}
+    # Add each historical account to regular rotation after its full scan.
+    completed = set()
+    for file in PATH.parent.glob("history-*.json"):
+        progress = json.loads(file.read_text(encoding="utf-8"))["progress"]
+        completed.update(int(uid) for uid, state in progress.items() if state["complete"])
+    pools = {year: list(pair) for year, pair in POWER_UP.items()}
+    roster = json.loads((ROOT / "scripts/power_up.json").read_text(encoding="utf-8"))
+    for author in roster:
+        if author["mid"] in completed:
+            for year in author["years"]:
+                if author["mid"] not in pools[year]:
+                    pools[year].append(author["mid"])
+    creators = {}
+    for year, mids in pools.items():
+        for offset in range(len(mids)):
+            mid = mids[(rotation + offset) % len(mids)]
+            if mid not in creators.values():
+                creators[f"power-up/{year}"] = mid
+                break
     sources.extend(creators)
     creator_added = 0
     weekly_unavailable = False
