@@ -1,12 +1,6 @@
 'use strict';
 
-const DATA_URLS = [
-  './data/videos.json',
-  'https://fastly.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
-  'https://gcore.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
-  'https://cdn.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
-  'https://raw.githubusercontent.com/lzq1206/longvideo/main/data/videos.json'
-];
+const DATA_URL = './data/videos.json';
 
 const excludedCategories = new Set([
   'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
@@ -710,27 +704,6 @@ function fetchJsonWithTimeout(url, timeoutMs = 5000) {
     });
 }
 
-function firstFulfilled(promises) {
-  return new Promise((resolve, reject) => {
-    let rejected = 0;
-    const total = promises.length;
-    if (!total) return reject(new Error('No sources'));
-    promises.forEach(p => {
-      Promise.resolve(p).then(resolve, () => {
-        rejected += 1;
-        if (rejected === total) reject(new Error('All sources failed'));
-      });
-    });
-  });
-}
-
-function loadLiveVideos() {
-  const [sameOrigin, ...mirrors] = DATA_URLS;
-  return fetchJsonWithTimeout(sameOrigin, 2500).catch(() =>
-    firstFulfilled(mirrors.map(url => fetchJsonWithTimeout(url, 6000)))
-  );
-}
-
 if (window.__EMBEDDED_VIDEOS__) {
   hydrateData(window.__EMBEDDED_VIDEOS__);
 } else {
@@ -745,7 +718,7 @@ if (window.__EMBEDDED_VIDEOS__) {
   } catch (_) {}
 }
 
-loadLiveVideos()
+fetchJsonWithTimeout(DATA_URL)
   .then(data => {
     hydrateData(data);
     try {
@@ -756,6 +729,6 @@ loadLiveVideos()
     if (!videos.length) {
       els.count.textContent = '数据暂不可用';
       els.countPill.textContent = '离线';
-      els.status.textContent = '当前网络无法连接数据源，请切换网络或稍后刷新重试。';
+      els.status.textContent = '暂时无法读取片单，请稍后刷新重试。';
     }
   });

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'index.html'
+      - 'favicon.svg'
       - 'app.js'
       - 'style.css'
       - 'data/videos.json'
@@ -36,7 +37,7 @@ jobs:
       - name: Stage static site
         run: |
           mkdir -p _site/data
-          cp index.html app.js style.css _site/
+          cp index.html app.js style.css favicon.svg _site/
           cp data/videos.json _site/data/
       - uses: actions/upload-pages-artifact@v3
         with:
