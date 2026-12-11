@@ -1,0 +1,69 @@
+import json
+import pathlib
+import re
+import sys
+import time
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PATH = ROOT / "data" / "videos.json"
+HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36", "Referer": "https://www.bilibili.com/"}
+
+
+def fetch(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=25) as response:
+        result = json.load(response)
+    if result.get("code") != 0 or not isinstance(result.get("data"), dict):
+        raise RuntimeError("B站接口返回: " + str(result.get("message", result.get("code"))))
+    return result["data"]
+
+
+def main():
+    try:
+        previous = json.loads(PATH.read_text(encoding="utf-8")).get("videos", [])
+    except FileNotFoundError:
+        previous = []
+    videos = {v["bvid"]: v for v in previous if isinstance(v, dict) and v.get("bvid")}
+    cached_fans = {v["mid"]: v["followers"] for v in previous if isinstance(v.get("mid"), int) and isinstance(v.get("followers"), int) and v["followers"] >= 0}
+    checked, failures, accepted = {}, 0, 0
+    for page in range(1, 11):
+        try:
+            data = fetch(f"https://api.bilibili.com/x/web-interface/popular?ps=50&pn={page}")
+            if not isinstance(data.get("list"), list):
+                raise RuntimeError("热门数据格式错误")
+        except Exception as exc:
+            print(f"采集第 {page} 页失败: {exc}", file=sys.stderr)
+            if page == 1:
+                raise
+            break
+        for item in data["list"]:
+            duration, views = item.get("duration"), item.get("stat", {}).get("view")
+            mid, bvid = item.get("owner", {}).get("mid"), item.get("bvid", "")
+            if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or views < 500000 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not item.get("pubdate"):
+                continue
+            if mid not in checked:
+                try:
+                    follower = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}").get("follower")
+                    if not isinstance(follower, int) or follower < 0:
+                        raise ValueError("粉丝数不可用")
+                    checked[mid] = follower
+                except Exception as exc:
+                    print(f"UP主 {mid} 粉丝数请求失败: {exc}", file=sys.stderr)
+                    checked[mid] = cached_fans.get(mid)
+                    failures += 1
+                time.sleep(0.5)
+            followers = checked[mid]
+            if followers is None:
+                continue
+            videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            accepted += 1
+        time.sleep(1)
+    cutoff = time.time() - 365 * 86400
+    values = [v for v in videos.values() if v.get("published", 0) >= cutoff and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
+    values.sort(key=lambda v: v["published"], reverse=True)
+    PATH.parent.mkdir(parents=True, exist_ok=True)
+    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门", "videos": values[:3000], "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"本次采集 {accepted} 条，粉丝请求失败 {failures} 次，目录共 {min(len(values), 3000)} 条")
+
+if __name__ == "__main__":
+    main()
