@@ -1,5 +1,7 @@
 'use strict';
 const DATA_URL = 'https://raw.githubusercontent.com/lzq1206/longvideo/main/data/videos.json';
+const excludedCategories = new Set(["MV", "VOCALOID·UTAU", "乐评盘点", "原创音乐", "教育", "校园学习", "演奏", "电音", "翻唱", "职业职场", "说唱", "课程教育", "音乐", "音乐教学", "音乐现场", "音乐综合"]);
+const excludedTitle = new RegExp("四六级|考研政治|考研英语|考研数学|肖[四八].{0,12}(?:讲解|带背|分析题|精讲)|(?:高考|中考|雅思|托福|公务员|事业编|法考|教资).{0,12}(?:备考|课程|真题|刷题|考点|词汇)|公开课|网课|自习室|陪你学习|study\\s*with\\s*me|(?:全套|零基础|从零开始).{0,12}(?:课程|教学|教程)|歌单|纯音乐|背景音乐|助眠音乐|音乐合辑|音乐制作人.{0,20}回顾|歌剧老师.{0,12}锐评|(?:演唱会|音乐节|音乐会).{0,12}(?:全场|完整版|实录)|(?:首首动听|无损音乐)", 'i');
 const grid = document.querySelector('#grid'), state = document.querySelector('#status'), count = document.querySelector('#count'), updated = document.querySelector('#updated'), more = document.querySelector('#more');
 let videos = [], sort = 'score', query = '', visible = 12;
 const fmt = n => n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(n);
@@ -25,6 +27,6 @@ document.querySelectorAll('.tabs button').forEach(button=>button.addEventListene
 document.querySelector('#search').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();visible=12;render();});
 more.addEventListener('click',()=>{visible+=12;render();});
 fetch(DATA_URL,{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('数据请求失败');return r.json();}).then(data=>{
- videos=(Array.isArray(data.videos)?data.videos:[]).filter(v=>v.duration>=1200&&v.views>=500000&&Number.isFinite(v.followers)&&v.followers>=0&&Number.isFinite(v.published)&&v.published>0&&/^BV[0-9A-Za-z]+$/.test(v.bvid)&&typeof v.title==='string'&&typeof v.author==='string');
+ videos=(Array.isArray(data.videos)?data.videos:[]).filter(v=>!excludedCategories.has(v.category)&&!excludedTitle.test(v.title)&&v.duration>=1200&&v.views>=500000&&Number.isFinite(v.followers)&&v.followers>=0&&Number.isFinite(v.published)&&v.published>0&&/^BV[0-9A-Za-z]+$/.test(v.bvid)&&typeof v.title==='string'&&typeof v.author==='string');
  updated.textContent=data.updated?'数据更新于 '+new Date(data.updated*1000).toLocaleString('zh-CN'):'等待首次采集';render();
 }).catch(()=>{count.textContent='数据暂不可用';state.textContent='加载失败，请稍后刷新页面重试。';});
