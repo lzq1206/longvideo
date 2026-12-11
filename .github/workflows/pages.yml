@@ -9,9 +9,11 @@ on:
       - 'app.js'
       - 'style.css'
       - 'data/videos.json'
+      - 'data/archive.json'
+      - 'scripts/publish.py'
       - '.github/workflows/pages.yml'
   workflow_run:
-    workflows: ['更新热门长视频']
+    workflows: ['更新热门长视频', '百大历史补录']
     types: [completed]
   workflow_dispatch:
 
@@ -38,11 +40,14 @@ jobs:
         run: |
           mkdir -p _site/data
           cp index.html app.js style.css favicon.svg _site/
-          cp data/videos.json _site/data/
+          python scripts/publish.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+          name: pages-${{ github.run_attempt }}
       - name: Wait for Pages artifact metadata to become available
         run: sleep 10
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          artifact_name: pages-${{ github.run_attempt }}
