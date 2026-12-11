@@ -67,6 +67,42 @@ def weekly_sources(history):
     return {f"popular/series/one?number={n}": str(n) for n in eligible}
 
 
+# Each row is a sample from one award year. A creator can have won in other years.
+# https://www.bilibili.com/read/cv30518382/
+# https://www.bilibili.com/read/cv40289035/
+# https://www.bilibili.com/opus/1158888601503662083
+POWER_UP = {
+    2018: (927587, 122879),          # 木鱼水心、敖厂长
+    2019: (946974, 1577804),         # 影视飓风、某幻君
+    2020: (39627524, 546195),        # 食贫道、老番茄
+    2021: (517327498, 163637592),    # 罗翔说刑法、老师好我叫何同学
+    2022: (168598, 63231),        # 逍遥散人、泛式
+    2023: (520819684, 323024456),    # 小Lin说、雨琪在芬兰
+    2024: (25876945, 17819768),      # 极客湾、电影最TOP
+    2025: (23947287, 10119428),      # 小约翰可汗、小片片说大片
+}
+
+
+def creator_videos(mid, round_number):
+    works = fetch(f"https://api.bilibili.com/x/space/masterpiece?vmid={mid}")["list"]
+    works = [item for item in works if item.get("owner", {}).get("mid") == mid]
+    if not works:
+        pinned = fetch(f"https://api.bilibili.com/x/space/top/arc?vmid={mid}")
+        if pinned.get("owner", {}).get("mid") != mid:
+            return []
+        works = [pinned]
+    seeds = [v for v in works if (v.get("duration") or 0) >= 1200 and not excluded(v)] or works
+    seed = seeds[round_number % len(seeds)].get("bvid", "")
+    if re.fullmatch(r"BV[0-9A-Za-z]{10}", seed):
+        time.sleep(1)
+        try:
+            related = fetch(API + "archive/related?bvid=" + seed)["list"]
+            works.extend(item for item in related if item.get("owner", {}).get("mid") == mid)
+        except Exception as exc:
+            print(f"百大 UP {mid} 相关推荐失败: {exc}", file=sys.stderr)
+    return works
+
+
 def main():
     try:
         snapshot = json.loads(PATH.read_text(encoding="utf-8"))
@@ -101,6 +137,11 @@ def main():
         if len(related) == 6:
             break
     sources.extend(related)
+    rotation = snapshot.get("power_up_rotation", 0)
+    creators = {f"power-up/{year}": mids[rotation % len(mids)]
+                for year, mids in POWER_UP.items()}
+    sources.extend(creators)
+    creator_added = 0
     weekly_unavailable = False
     popular_exhausted = False
     for source in sources:
@@ -115,7 +156,11 @@ def main():
             history[issue] = int(time.time()) + 86400
         incomplete = False
         try:
-            data = fetch(API + source)
+            if source in creators:
+                works = creator_videos(creators[source], rotation // 2)
+                data = {"list": works}
+            else:
+                data = fetch(API + source)
             if issue and not data.get("list"):
                 raise RuntimeError("该期暂无数据")
             if not isinstance(data.get("list"), list):
@@ -160,6 +205,8 @@ def main():
                 if issue:
                     incomplete = True
                 continue
+            if source in creators and bvid not in previous_ids:
+                creator_added += 1
             videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
         if issue and not incomplete:
@@ -170,8 +217,9 @@ def main():
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看、入站必刷及相关推荐", "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     added = sum(v["bvid"] not in previous_ids for v in values)
+    print(f"历年百大独立新增 {creator_added} 条")
     print(f"本次更新 {accepted} 条，新增 {added} 条，粉丝请求失败 {failures} 次，目录共 {len(values)} 条")
 
 if __name__ == "__main__":
