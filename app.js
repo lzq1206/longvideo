@@ -63,8 +63,6 @@ const DAY_SEC = 86400;
 let videos = [];
 let currentFiltered = [];
 let renderedCount = 0;
-let currentColCount = 0;
-let masonryCols = [];
 let sort = 'score';
 let activeCategory = 'all';
 let query = '';
@@ -246,14 +244,6 @@ function renderCategories() {
   }
 }
 
-function getColumnCount() {
-  if (viewMode === 'list') return 1;
-  const w = window.innerWidth;
-  if (w <= 680) return 1;
-  if (w <= 1024) return 2;
-  return 3;
-}
-
 function createCoverElement(v) {
   const cover = document.createElement('div');
   cover.className = 'cover';
@@ -299,20 +289,10 @@ function createCardElement(v, globalIdx, batchIdx) {
 
   const isEpic = v.duration >= 3600;
   const isHit = v.views >= 1500000;
-  const isFeaturedStyle = isEpic || isHit;
 
   const card = document.createElement('article');
   card.className = 'card';
-  if (isFeaturedStyle) card.classList.add('card-featured');
-
-  // Subtle organic aspect ratio cadence for authentic editorial waterfall feel
-  if (isEpic) {
-    card.classList.add('ratio-tall');
-  } else if (globalIdx % 5 === 1 || isHit) {
-    card.classList.add('ratio-cinema');
-  }
-
-  card.style.transitionDelay = `${Math.min(batchIdx, 8) * 36}ms`;
+  card.style.transitionDelay = `${Math.min(batchIdx, 8) * 34}ms`;
 
   const top = document.createElement('div');
   top.className = 'card-top';
@@ -383,7 +363,7 @@ function createCardElement(v, globalIdx, batchIdx) {
   foot.className = 'card-foot';
   const scoreRow = document.createElement('div');
   scoreRow.className = 'card-score-row';
-  scoreRow.innerHTML = `<span class="score-val">A ${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
+  scoreRow.innerHTML = `<span class="score-val">质量因子：${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
   foot.append(scoreRow);
 
   bodyWrap.append(title, meta, foot);
@@ -427,19 +407,6 @@ function observeCard(card) {
   }
 }
 
-function pickShortestColumn() {
-  let target = masonryCols[0];
-  let minH = target.offsetHeight;
-  for (let i = 1; i < masonryCols.length; i++) {
-    const h = masonryCols[i].offsetHeight;
-    if (h < minH) {
-      minH = h;
-      target = masonryCols[i];
-    }
-  }
-  return target;
-}
-
 function updateStreamFooter() {
   if (!currentFiltered.length) {
     els.streamMsg.textContent = '';
@@ -461,33 +428,16 @@ function appendNextBatch() {
     return;
   }
   const slice = currentFiltered.slice(renderedCount, renderedCount + BATCH_SIZE);
+  const frag = document.createDocumentFragment();
   slice.forEach((v, idx) => {
     const globalIdx = renderedCount + idx;
     const card = createCardElement(v, globalIdx, idx);
-    if (viewMode === 'list') {
-      els.grid.append(card);
-    } else {
-      const col = globalIdx < masonryCols.length ? masonryCols[globalIdx] : pickShortestColumn();
-      col.append(card);
-    }
+    frag.append(card);
     observeCard(card);
   });
+  els.grid.append(frag);
   renderedCount += slice.length;
   updateStreamFooter();
-}
-
-function setupMasonryColumns() {
-  els.grid.replaceChildren();
-  masonryCols = [];
-  currentColCount = getColumnCount();
-  if (viewMode === 'grid') {
-    for (let i = 0; i < currentColCount; i++) {
-      const col = document.createElement('div');
-      col.className = 'masonry-col';
-      masonryCols.push(col);
-      els.grid.append(col);
-    }
-  }
 }
 
 function render() {
@@ -525,7 +475,7 @@ function render() {
   els.count.textContent = `当前筛选共 ${currentFiltered.length} 部长视频`;
   renderedCount = 0;
   initCardObserver();
-  setupMasonryColumns();
+  els.grid.replaceChildren();
 
   if (!currentFiltered.length) {
     if (activeCategory === '__saved__') {
@@ -722,23 +672,7 @@ window.addEventListener(
   { passive: true }
 );
 
-let resizeTimer = null;
-window.addEventListener('resize', () => {
-  updateTabIndicator();
-  if (resizeTimer) clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    const nextCols = getColumnCount();
-    if (viewMode === 'grid' && nextCols !== currentColCount && currentFiltered.length) {
-      const keepCount = Math.max(BATCH_SIZE, renderedCount);
-      renderedCount = 0;
-      initCardObserver();
-      setupMasonryColumns();
-      while (renderedCount < Math.min(keepCount, currentFiltered.length)) {
-        appendNextBatch();
-      }
-    }
-  }, 140);
-});
+window.addEventListener('resize', updateTabIndicator);
 
 /* Boot */
 loadPreferences();
