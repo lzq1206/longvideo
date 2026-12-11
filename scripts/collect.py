@@ -26,9 +26,24 @@ EXCLUDED_TITLE = re.compile(
 )
 
 
+GAME_CATEGORY = re.compile(r"游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", re.I)
+GAME_PREVIEW = re.compile(
+    r"前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩"
+    r"|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播"
+    r"|showcase|trailer|preview", re.I
+)
+CROSS_CATEGORY_PREVIEW = re.compile(
+    r"(?:游戏|新游|手游|网游|版本|DLC).{0,16}(?:前瞻|预告|实机演示|发布会|爆料)"
+    r"|前瞻特别节目|游戏直面会|实机玩法初窥|实机演示|新游试玩", re.I
+)
+
+
 def excluded(video):
-    return (video.get("category", video.get("tname", "")) in EXCLUDED_CATEGORIES
-            or bool(EXCLUDED_TITLE.search(video.get("title") or "")))
+    category = video.get("category") or video.get("tname") or ""
+    title = video.get("title") or ""
+    return bool(category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
+                or CROSS_CATEGORY_PREVIEW.search(title)
+                or (GAME_CATEGORY.search(category) and GAME_PREVIEW.search(title)))
 
 
 def fetch(url):
@@ -101,6 +116,24 @@ def creator_videos(mid, round_number):
         except Exception as exc:
             print(f"百大 UP {mid} 相关推荐失败: {exc}", file=sys.stderr)
     return works
+
+
+def backfill_parts(values):
+    missing = [v for v in values if not v.get("parts")]
+    missing.sort(key=lambda v: (v.get("parts_checked", 0), -v["duration"]))
+    for video in missing[:300]:
+        video["parts_checked"] = int(time.time())
+        try:
+            pages = fetch("https://api.bilibili.com/x/player/pagelist?bvid=" + video["bvid"])["list"]
+            if pages:
+                video["parts"] = len(pages)
+                del video["parts_checked"]
+        except Exception as exc:
+            print(f"分P查询失败 {video['bvid']}: {exc}", file=sys.stderr)
+            if any(code in str(exc) for code in ("412", "429", "-352")):
+                break
+        time.sleep(0.6)
+    print("待补分P数量", sum(not v.get("parts") for v in values))
 
 
 def main():
@@ -207,7 +240,10 @@ def main():
                 continue
             if source in creators and bvid not in previous_ids:
                 creator_added += 1
-            videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            parts = item.get("videos")
+            if type(parts) is not int or parts < 1:
+                parts = videos.get(bvid, {}).get("parts")
+            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
         if issue and not incomplete:
             history[issue] = int(time.time()) + 90 * 86400
@@ -215,6 +251,7 @@ def main():
     if not successful:
         raise SystemExit("未获取到任何榜单，保留已有目录")
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
+    backfill_parts(values)
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
     PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
