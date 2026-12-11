@@ -39,11 +39,36 @@ def fetch(url):
     return result["data"]
 
 
+API = "https://api.bilibili.com/x/web-interface/"
+WEEKLY_BATCH = 8
+
+
+def weekly_sources(history):
+    try:
+        issues = fetch(API + "popular/series/list")["list"]
+        numbers = sorted({row["number"] for row in issues
+                          if isinstance(row.get("number"), int) and row["number"] > 0},
+                         reverse=True)
+    except Exception as exc:
+        print(f"每周必看目录获取失败: {exc}", file=sys.stderr)
+        return {}
+
+    # Alternate recent and older years. Retry failed issues after a short cooldown.
+    now = int(time.time())
+    eligible = [n for n in numbers if history.get(str(n), 0) <= now]
+    if len(eligible) > WEEKLY_BATCH:
+        eligible = [eligible[i * (len(eligible) - 1) // (WEEKLY_BATCH - 1)]
+                    for i in range(WEEKLY_BATCH)]
+    return {f"popular/series/one?number={n}": str(n) for n in eligible}
+
+
 def main():
     try:
-        previous = json.loads(PATH.read_text(encoding="utf-8")).get("videos", [])
+        snapshot = json.loads(PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        previous = []
+        snapshot = {}
+    previous = snapshot.get("videos", [])
+    history = snapshot.get("weekly_next_check", {})
     videos = {v["bvid"]: v for v in previous if isinstance(v, dict) and v.get("bvid")}
     cached_fans = {v["mid"]: v["followers"] for v in previous if isinstance(v.get("mid"), int) and isinstance(v.get("followers"), int) and v["followers"] >= 0}
     checked, failures, accepted = {}, 0, 0
@@ -53,18 +78,27 @@ def main():
     sources = [
         f"popular?ps=50&pn={page}" for page in range(1, 13)
     ] + ["ranking/v2?rid=0&type=all"]
+    weekly = weekly_sources(history)
+    sources.extend(["popular/precious", *weekly])
     popular_exhausted = False
     for source in sources:
         if source.startswith("popular?") and popular_exhausted:
             continue
+        issue = weekly.get(source)
+        if issue:
+            history[issue] = int(time.time()) + 86400
+        incomplete = False
         try:
-            data = fetch(f"https://api.bilibili.com/x/web-interface/{source}")
+            data = fetch(API + source)
+            if issue and not data.get("list"):
+                raise RuntimeError("该期暂无数据")
             if not isinstance(data.get("list"), list):
                 raise RuntimeError("热门数据格式错误")
         except Exception as exc:
             print(f"采集 {source} 失败: {exc}", file=sys.stderr)
             if source.startswith("popular?"):
                 popular_exhausted = True
+            time.sleep(1)
             continue
         successful += 1
         if source.startswith("popular?"):
@@ -80,6 +114,8 @@ def main():
             if bvid in seen:
                 continue
             seen.add(bvid)
+            if issue and mid in cached_fans and mid not in checked:
+                checked[mid] = cached_fans[mid]
             if mid not in checked:
                 try:
                     follower = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}").get("follower")
@@ -93,16 +129,20 @@ def main():
                 time.sleep(0.5)
             followers = checked[mid]
             if followers is None:
+                if issue:
+                    incomplete = True
                 continue
             videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
+        if issue and not incomplete:
+            history[issue] = int(time.time()) + 90 * 86400
         time.sleep(1)
     if not successful:
         raise SystemExit("未获取到任何榜单，保留已有目录")
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门及全站排行", "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看及入站必刷", "weekly_next_check": history, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     added = sum(v["bvid"] not in previous_ids for v in values)
     print(f"本次更新 {accepted} 条，新增 {added} 条，粉丝请求失败 {failures} 次，目录共 {len(values)} 条")
 
