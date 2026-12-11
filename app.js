@@ -134,8 +134,37 @@ const dur = n =>
     .filter((_, i) => i || n >= 3600)
     .join(':');
 
+const gameCategory = new RegExp("游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", 'i');
+const gamePreview = new RegExp("前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播|showcase|trailer|preview", 'i');
+const crossCategoryPreview = new RegExp("(?:游戏|新游|手游|网游|版本|DLC).{0,16}(?:前瞻|预告|实机演示|发布会|爆料)|前瞻特别节目|游戏直面会|实机玩法初窥|实机演示|新游试玩", 'i');
+
+function isGamePreview(v) {
+  return crossCategoryPreview.test(v.title) ||
+    (gameCategory.test(v.category) && gamePreview.test(v.title));
+}
+
+function topic(v) {
+  return gameCategory.test(v.category) ? '游戏' : (v.category || '其他');
+}
+
+// Use the entire eligible catalog so a search or date filter cannot change a score.
+function assignWeights(catalog) {
+  const counts = new Map();
+  for (const v of catalog) {
+    const key = topic(v);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const largest = Math.max(0, ...counts.values());
+  for (const v of catalog) {
+    const key = topic(v);
+    const rarity = Math.sqrt((largest + 8) / (counts.get(key) + 8));
+    v.topicWeight = rarity * (key === '游戏' ? 0.12 : 1);
+    v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
+  }
+}
+
 const score = v =>
-  (v.duration / 1200) *
+  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + Math.log1p(v.followers / 100000)) *
   (0.1 + 0.9 / (1 + Math.max(0, (Date.now() / 1000 - v.published) / DAY_SEC) / 30));
@@ -277,7 +306,7 @@ function createCoverElement(v) {
 
   const time = document.createElement('span');
   time.className = 'duration';
-  time.textContent = dur(v.duration);
+  time.textContent = v.partCount > 1 ? `${v.partCount}P · ${dur(v.duration)}` : dur(v.duration);
 
   cover.append(scrim, time);
   return cover;
@@ -365,6 +394,8 @@ function createCardElement(v, globalIdx, batchIdx) {
   const scoreRow = document.createElement('div');
   scoreRow.className = 'card-score-row';
   scoreRow.innerHTML = `<span class="score-val">质量因子：${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
+  const partInfo = v.partCount ? `${v.partCount} P，平均 ${dur(Math.round(v.duration / v.partCount))}` : '分 P 数待核实，暂按 1 P 计分';
+  scoreRow.title = `${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · ${partInfo}`;
   foot.append(scoreRow);
 
   bodyWrap.append(title, meta, foot);
@@ -515,6 +546,7 @@ function hydrateData(data) {
     v =>
       !excludedCategories.has(v.category) &&
       !excludedTitle.test(v.title) &&
+      !isGamePreview(v) &&
       v.duration >= 1200 &&
       v.views >= 500000 &&
       Number.isFinite(v.followers) &&
@@ -525,6 +557,7 @@ function hydrateData(data) {
       typeof v.title === 'string' &&
       typeof v.author === 'string'
   );
+  assignWeights(videos);
   els.countPill.textContent = `${videos.length} 部收录`;
   els.updated.textContent = data.updated
     ? '更新于 ' +
