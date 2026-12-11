@@ -10,6 +10,26 @@ PATH = ROOT / "data" / "videos.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36", "Referer": "https://www.bilibili.com/"}
 
 
+EXCLUDED_CATEGORIES = {
+    "音乐", "音乐综合", "乐评盘点", "音乐现场", "音乐教学", "MV",
+    "原创音乐", "翻唱", "演奏", "VOCALOID·UTAU", "电音", "说唱",
+    "校园学习", "课程教育", "职业职场", "教育",
+}
+EXCLUDED_TITLE = re.compile(
+    r"四六级|考研政治|考研英语|考研数学|肖[四八].{0,12}(?:讲解|带背|分析题|精讲)"
+    r"|(?:高考|中考|雅思|托福|公务员|事业编|法考|教资).{0,12}(?:备考|课程|真题|刷题|考点|词汇)"
+    r"|公开课|网课|自习室|陪你学习|study\s*with\s*me|(?:全套|零基础|从零开始).{0,12}(?:课程|教学|教程)"
+    r"|歌单|纯音乐|背景音乐|助眠音乐|音乐合辑|音乐制作人.{0,20}回顾|歌剧老师.{0,12}锐评"
+    r"|(?:演唱会|音乐节|音乐会).{0,12}(?:全场|完整版|实录)|(?:首首动听|无损音乐)",
+    re.IGNORECASE,
+)
+
+
+def excluded(video):
+    return (video.get("category", video.get("tname", "")) in EXCLUDED_CATEGORIES
+            or bool(EXCLUDED_TITLE.search(video.get("title") or "")))
+
+
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=25) as response:
         result = json.load(response)
@@ -41,6 +61,9 @@ def main():
             mid, bvid = item.get("owner", {}).get("mid"), item.get("bvid", "")
             if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or views < 500000 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not item.get("pubdate"):
                 continue
+            if excluded(item):
+                videos.pop(bvid, None)
+                continue
             if mid not in checked:
                 try:
                     follower = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}").get("follower")
@@ -55,11 +78,11 @@ def main():
             followers = checked[mid]
             if followers is None:
                 continue
-            videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            videos[bvid] = {"bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
         time.sleep(1)
     cutoff = time.time() - 365 * 86400
-    values = [v for v in videos.values() if v.get("published", 0) >= cutoff and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
+    values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) >= cutoff and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
     PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门", "videos": values[:3000], "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
