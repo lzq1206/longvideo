@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,4 +28,8 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add data/videos.json
-          git diff --cached --quiet || (git commit -m '更新热门视频数据' && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m '更新热门视频数据'
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi

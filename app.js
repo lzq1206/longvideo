@@ -144,7 +144,7 @@ function isGamePreview(v) {
 }
 
 function topic(v) {
-  return gameCategory.test(v.category) ? '游戏' : (v.category || '其他');
+  return v.category || '其他';
 }
 
 // Use the entire eligible catalog so a search or date filter cannot change a score.
@@ -158,7 +158,7 @@ function assignWeights(catalog) {
   for (const v of catalog) {
     const key = topic(v);
     const rarity = Math.sqrt((largest + 8) / (counts.get(key) + 8));
-    v.topicWeight = rarity * (key === '游戏' ? 0.12 : 1);
+    v.topicWeight = rarity * (gameCategory.test(key) ? 0.12 : 1);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
   }
 }
