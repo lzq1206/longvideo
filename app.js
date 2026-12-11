@@ -1,6 +1,12 @@
 'use strict';
 
-const DATA_URL = 'https://raw.githubusercontent.com/lzq1206/longvideo/main/data/videos.json';
+const DATA_URLS = [
+  './data/videos.json',
+  'https://fastly.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
+  'https://gcore.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
+  'https://cdn.jsdelivr.net/gh/lzq1206/longvideo@main/data/videos.json',
+  'https://raw.githubusercontent.com/lzq1206/longvideo/main/data/videos.json'
+];
 
 const excludedCategories = new Set([
   'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
@@ -54,7 +60,8 @@ const els = {
 const STORAGE_KEYS = {
   saved: 'longvideo_saved_bvids_v1',
   theme: 'longvideo_theme_v1',
-  view: 'longvideo_view_v1'
+  view: 'longvideo_view_v1',
+  cache: 'longvideo_data_cache_v1'
 };
 
 const BATCH_SIZE = 12;
@@ -684,20 +691,71 @@ if (document.fonts && document.fonts.ready) {
   document.fonts.ready.then(updateTabIndicator);
 }
 
-if (window.__EMBEDDED_VIDEOS__) {
-  hydrateData(window.__EMBEDDED_VIDEOS__);
+function fetchJsonWithTimeout(url, timeoutMs = 5000) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const opts = { cache: 'no-cache' };
+  if (controller) opts.signal = controller.signal;
+  return fetch(url, opts)
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(data => {
+      if (!data || !Array.isArray(data.videos)) throw new Error('Invalid payload');
+      return data;
+    })
+    .finally(() => {
+      if (timer) clearTimeout(timer);
+    });
 }
 
-fetch(DATA_URL, { cache: 'no-cache' })
-  .then(r => {
-    if (!r.ok) throw new Error('数据请求失败');
-    return r.json();
+function firstFulfilled(promises) {
+  return new Promise((resolve, reject) => {
+    let rejected = 0;
+    const total = promises.length;
+    if (!total) return reject(new Error('No sources'));
+    promises.forEach(p => {
+      Promise.resolve(p).then(resolve, () => {
+        rejected += 1;
+        if (rejected === total) reject(new Error('All sources failed'));
+      });
+    });
+  });
+}
+
+function loadLiveVideos() {
+  const [sameOrigin, ...mirrors] = DATA_URLS;
+  return fetchJsonWithTimeout(sameOrigin, 2500).catch(() =>
+    firstFulfilled(mirrors.map(url => fetchJsonWithTimeout(url, 6000)))
+  );
+}
+
+if (window.__EMBEDDED_VIDEOS__) {
+  hydrateData(window.__EMBEDDED_VIDEOS__);
+} else {
+  try {
+    const cachedRaw = readStorage(STORAGE_KEYS.cache, '');
+    if (cachedRaw) {
+      const cachedData = JSON.parse(cachedRaw);
+      if (cachedData && Array.isArray(cachedData.videos) && cachedData.videos.length) {
+        hydrateData(cachedData);
+      }
+    }
+  } catch (_) {}
+}
+
+loadLiveVideos()
+  .then(data => {
+    hydrateData(data);
+    try {
+      writeStorage(STORAGE_KEYS.cache, JSON.stringify(data));
+    } catch (_) {}
   })
-  .then(data => hydrateData(data))
   .catch(() => {
     if (!videos.length) {
       els.count.textContent = '数据暂不可用';
       els.countPill.textContent = '离线';
-      els.status.textContent = '加载失败，请稍后刷新页面重试。';
+      els.status.textContent = '当前网络无法连接数据源，请切换网络或稍后刷新重试。';
     }
   });
