@@ -147,24 +147,36 @@ function topic(v) {
   return v.category || '其他';
 }
 
-// Use the entire eligible catalog so a search or date filter cannot change a score.
+// The bonus halves after halfLife additional entries and approaches zero.
+function rarityWeight(count, bonus, halfLife) {
+  return 1 + bonus / (1 + (count - 1) / halfLife);
+}
+
+function creatorKey(v) {
+  return v.mid > 0 ? String(v.mid) : 'name:' + v.author;
+}
+
+// Use the whole catalog so searching or filtering cannot inflate a score.
 function assignWeights(catalog) {
-  const counts = new Map();
+  const topics = new Map();
+  const creators = new Map();
   for (const v of catalog) {
     const key = topic(v);
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const creator = creatorKey(v);
+    topics.set(key, (topics.get(key) || 0) + 1);
+    creators.set(creator, (creators.get(creator) || 0) + 1);
   }
-  const largest = Math.max(0, ...counts.values());
   for (const v of catalog) {
     const key = topic(v);
-    const rarity = Math.sqrt((largest + 8) / (counts.get(key) + 8));
-    v.topicWeight = rarity * (gameCategory.test(key) ? 0.12 : 1);
+    v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
+    v.creatorCount = creators.get(creatorKey(v));
+    v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
   }
 }
 
 const score = v =>
-  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight *
+  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + Math.log1p(v.followers / 100000)) *
   (0.1 + 0.9 / (1 + Math.max(0, (Date.now() / 1000 - v.published) / DAY_SEC) / 30));
@@ -395,7 +407,7 @@ function createCardElement(v, globalIdx, batchIdx) {
   scoreRow.className = 'card-score-row';
   scoreRow.innerHTML = `<span class="score-val">质量因子：${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
   const partInfo = v.partCount ? `${v.partCount} P，平均 ${dur(Math.round(v.duration / v.partCount))}` : '分 P 数待核实，暂按 1 P 计分';
-  scoreRow.title = `${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · ${partInfo}`;
+  scoreRow.title = `${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · UP 主收录 ${v.creatorCount} 条 ×${v.creatorWeight.toFixed(2)} · ${partInfo}`;
   foot.append(scoreRow);
 
   bodyWrap.append(title, meta, foot);
