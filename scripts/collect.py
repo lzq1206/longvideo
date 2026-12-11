@@ -34,9 +34,14 @@ def excluded(video):
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=25) as response:
         result = json.load(response)
-    if result.get("code") != 0 or not isinstance(result.get("data"), dict):
+    if result.get("code") != 0:
         raise RuntimeError("B站接口返回: " + str(result.get("message", result.get("code"))))
-    return result["data"]
+    data = result["data"]
+    if isinstance(data, list):
+        return {"list": data}
+    if not isinstance(data, dict):
+        raise ValueError("榜单数据格式错误")
+    return data
 
 
 API = "https://api.bilibili.com/x/web-interface/"
@@ -80,11 +85,32 @@ def main():
     ] + ["ranking/v2?rid=0&type=all"]
     weekly = weekly_sources(history)
     sources.extend(["popular/precious", *weekly])
+    # Rotate through older videos, with at most one seed per creator per run.
+    explored = snapshot.get("related_checked", {})
+    related = {}
+    authors = set()
+    cutoff = time.time() - 30 * 86400
+    for video in sorted(previous, key=lambda v: (explored.get(v["bvid"], 0), v["published"])):
+        if video["published"] > cutoff or video["mid"] in authors or excluded(video):
+            continue
+        bvid = video["bvid"]
+        if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
+            continue
+        related[f"archive/related?bvid={bvid}"] = bvid
+        authors.add(video["mid"])
+        if len(related) == 6:
+            break
+    sources.extend(related)
+    weekly_unavailable = False
     popular_exhausted = False
     for source in sources:
         if source.startswith("popular?") and popular_exhausted:
             continue
         issue = weekly.get(source)
+        if issue and weekly_unavailable:
+            continue
+        if source in related:
+            explored[related[source]] = int(time.time())
         if issue:
             history[issue] = int(time.time()) + 86400
         incomplete = False
@@ -95,6 +121,8 @@ def main():
             if not isinstance(data.get("list"), list):
                 raise RuntimeError("热门数据格式错误")
         except Exception as exc:
+            if issue and "-352" in str(exc):
+                weekly_unavailable = True
             print(f"采集 {source} 失败: {exc}", file=sys.stderr)
             if source.startswith("popular?"):
                 popular_exhausted = True
@@ -114,7 +142,7 @@ def main():
             if bvid in seen:
                 continue
             seen.add(bvid)
-            if issue and mid in cached_fans and mid not in checked:
+            if (issue or source in related) and mid in cached_fans and mid not in checked:
                 checked[mid] = cached_fans[mid]
             if mid not in checked:
                 try:
@@ -142,7 +170,7 @@ def main():
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看及入站必刷", "weekly_next_check": history, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看、入站必刷及相关推荐", "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     added = sum(v["bvid"] not in previous_ids for v in values)
     print(f"本次更新 {accepted} 条，新增 {added} 条，粉丝请求失败 {failures} 次，目录共 {len(values)} 条")
 
