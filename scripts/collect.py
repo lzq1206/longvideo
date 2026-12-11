@@ -63,6 +63,35 @@ API = "https://api.bilibili.com/x/web-interface/"
 WEEKLY_BATCH = 8
 
 
+# Sample broad Bilibili leaderboards. Each group is visited before repeating.
+REGIONS = {
+    36: ("科学科普", "人文历史", "财经商业", "社科·法律·心理", "设计·创意"),
+    188: ("数码", "软件应用", "极客DIY", "科工机械", "计算机技术"),
+    181: ("影视杂谈", "影视剪辑", "影视综合", "小剧场", "短片"),
+    160: ("日常", "出行", "搞笑", "家居房产"),
+    211: ("美食记录", "美食探店", "美食侦探", "美食制作"),
+    217: ("动物二创", "野生动物", "喵星人", "动物综合"),
+    223: ("赛车", "购车攻略", "汽车生活", "汽车知识科普"),
+    234: ("篮球", "足球", "竞技体育", "运动综合"),
+    1: ("动漫杂谈", "动画综合", "同人·手书"),
+    5: ("娱乐杂谈", "综艺", "明星综合"),
+}
+
+
+def section_sources(previous, last_checked):
+    counts = {}
+    for video in previous:
+        category = video.get("category")
+        counts[category] = counts.get(category, 0) + 1
+
+    def priority(rid):
+        total = sum(counts.get(name, 0) for name in REGIONS[rid])
+        return last_checked.get(str(rid), 0), total, rid
+
+    selected = sorted(REGIONS, key=priority)[:5]
+    return {f"ranking/v2?rid={rid}&type=all": str(rid) for rid in selected}
+
+
 def weekly_sources(history):
     try:
         issues = fetch(API + "popular/series/list")["list"]
@@ -152,6 +181,10 @@ def main():
     sources = [
         f"popular?ps=50&pn={page}" for page in range(1, 13)
     ] + ["ranking/v2?rid=0&type=all"]
+    section_history = snapshot.get("section_checked", {})
+    sections = section_sources(previous, section_history)
+    sources.extend(sections)
+    section_time = int(time.time())
     weekly = weekly_sources(history)
     sources.extend(["popular/precious", *weekly])
     # Rotate through older videos, with at most one seed per creator per run.
@@ -180,6 +213,9 @@ def main():
     for source in sources:
         if source.startswith("popular?") and popular_exhausted:
             continue
+        if source in sections:
+            section_history[sections[source]] = section_time
+        previous_size = len(videos)
         issue = weekly.get(source)
         if issue and weekly_unavailable:
             continue
@@ -245,6 +281,8 @@ def main():
                 parts = videos.get(bvid, {}).get("parts")
             videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
+        if source in sections:
+            print(f"分区 {sections[source]} 候选 {len(data['list'])} 条，净增 {len(videos) - previous_size} 条")
         if issue and not incomplete:
             history[issue] = int(time.time()) + 90 * 86400
         time.sleep(1)
@@ -254,7 +292,7 @@ def main():
     backfill_parts(values)
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps({"updated": int(time.time()), "source": "B站热门、全站排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    PATH.write_text(json.dumps({"updated": int(time.time()), "section_checked": section_history, "source": "B站热门、全站及分区排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     added = sum(v["bvid"] not in previous_ids for v in values)
     print(f"历年百大独立新增 {creator_added} 条")
     print(f"本次更新 {accepted} 条，新增 {added} 条，粉丝请求失败 {failures} 次，目录共 {len(values)} 条")
