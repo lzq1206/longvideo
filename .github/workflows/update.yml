@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'scripts/backfill.py'
       - 'scripts/collect.py'
       - '.github/workflows/update.yml'
 permissions:
@@ -22,7 +23,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Backfill selected Power Up creators
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[backfill]')
+        run: |
+          python -m pip install --quiet bilibili-api-python==17.4.2 aiohttp
+          python -u scripts/backfill.py
       - run: python scripts/collect.py
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[backfill]')
       - name: 保存数据
         run: |
           git config user.name 'github-actions[bot]'
