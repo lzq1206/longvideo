@@ -414,11 +414,12 @@ function renderBoard() {
     loadingBoard = true;
     fetchJsonWithTimeout('./data/creators.json', 5000, 'rows')
       .then(data => {
-        if (!Array.isArray(data.rows)) throw new Error('Invalid ranking');
+        if (!data.rows.length || !data.rows.every(r => r.averageSeconds > 0 && r.lengthFactor > 0))
+          throw new Error('Missing full-year duration data');
         board = data;
       })
       .catch(() => {
-        if (videos.length) board = dailyRanking({ videos });
+        board = null;
       })
       .finally(() => {
         loadingBoard = false;
@@ -430,6 +431,12 @@ function renderBoard() {
   }
   const day = ts => new Date((ts + 28800) * 1000).toISOString().slice(0, 10).replaceAll('-', '.');
   document.querySelector('#board-dates').textContent = day(board.start) + ' — ' + day(board.end - 1);
+  const pending = document.querySelector('#pending-creators');
+  pending.hidden = !board.pending?.length;
+  if (!pending.hidden) {
+    pending.querySelector('summary').textContent = board.pending.length + ' 位 UP 主投稿统计待核实';
+    pending.querySelector('p').textContent = board.pending.map(r => r.author).join('、');
+  }
   currentFiltered = board.rows.filter(row => !query || row.author.toLowerCase().includes(query)
     || row.top.some(v => (v.title + ' ' + v.category).toLowerCase().includes(query)));
   els.count.textContent = query ? '匹配 ' + currentFiltered.length + ' 位 UP 主 · 保留原排名'
@@ -453,8 +460,14 @@ function createCreator(row) {
   name.target = '_blank';
   name.rel = 'noopener noreferrer';
   const info = boardElement('div', 'creator-info');
-  info.append(name, boardElement('div', 'creator-calc',
-    row.count + ' 部入选 · 均值 ' + row.mean.toFixed(2) + ' × 数量因子 ' + row.factor.toFixed(3)));
+  const avg = Math.round(row.averageSeconds);
+  const length = Math.floor(avg / 60) + '分' + String(avg % 60).padStart(2, '0') + '秒';
+  const stats = boardElement('div', 'creator-calc');
+  stats.append(boardElement('strong', 'creator-average', '平均 ' + length),
+    document.createTextNode(' · 全部 ' + row.uploads + ' 部 · 其中不足 20 分钟 ' + row.shorts + ' 部'));
+  info.append(name, stats, boardElement('div', 'creator-calc',
+    '入选 ' + row.count + ' 部 · 质量均值 ' + row.mean.toFixed(2) +
+    ' × 数量 ' + row.factor.toFixed(3) + ' × 时长 ' + row.lengthFactor.toFixed(3)));
   const points = boardElement('div', 'creator-points', row.score.toFixed(2));
   points.prepend(boardElement('span', '', '综合评分'));
   head.append(boardElement('span', 'creator-rank', String(row.rank).padStart(2, '0')), info, points);

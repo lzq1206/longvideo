@@ -1,7 +1,7 @@
 name: 每日优质UP主排行
 on:
   schedule:
-    - cron: '35 16 * * *'
+    - cron: '35 16,18 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -54,6 +54,7 @@ jobs:
         run: |
           mkdir -p _site/data
           python scripts/publish.py
+          python -m unittest discover -s scripts -p test_durations.py
           node --test scripts/ranking.test.cjs
           node ranking.js durations-*.json
           cp _site/data/creators.json data/creators.json

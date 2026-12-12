@@ -1133,3 +1133,11 @@ main {
   .sort-tabs button { font-size: clamp(11px, 3.3vw, 13px); letter-spacing: 0; }
   .creator-work .cover-fallback span:last-child { display: none; }
 }
+.creator-average { color: var(--ink); font-weight: 600; }
+#pending-creators[hidden] { display: none; }
+@media (max-width: 540px) {
+  .creator-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 3px; }
+  .creator-info { display: contents; }
+  .creator-calc { grid-column: 1 / -1; margin: 0; }
+  .creator-points { grid-area: 1 / 3; }
+}

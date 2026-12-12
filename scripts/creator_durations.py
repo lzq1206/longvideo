@@ -42,9 +42,18 @@ async def scan(account, start, end, delay=1.4):
             dates.append(ts)
             seen.add(bv)
             if start <= ts < end and bv not in posted:
-                posted[bv] = seconds(row['length'])
-        # Require a whole page before the window, not just an older pinned post.
-        if max(dates) < start or len(seen) == expected:
+                try:
+                    posted[bv] = seconds(row.get('length'))
+                except ValueError:
+                    from bilibili_api import video
+                    await asyncio.sleep(delay)
+                    detail = await video.Video(bvid=bv).get_info()
+                    if detail.get('bvid') != bv or not detail.get('duration', 0) > 0:
+                        raise ValueError(f'unknown duration {bv}')
+                    posted[bv] = int(detail['duration'])
+        # Space uploads are ordered newest first. Ignore an isolated old pin.
+        past_window = len(dates) >= 2 and max(dates[-2:]) < start
+        if past_window or len(seen) == expected:
             break
         if len(seen) == before or page * 30 >= expected or len(rows) < 30:
             raise ValueError(f'incomplete pagination {len(seen)}/{expected}')
@@ -61,7 +70,9 @@ async def main(shard, shards):
     def save():
         out.write_text(json.dumps(dict(start=board['start'], end=board['end'], results=results)))
     save()
-    pending = board['rows'][shard::shards]
+    previous = json.loads(Path('data/creators.json').read_text())
+    done = {r['mid'] for r in previous['rows'] if r.get('uploads')} if previous['end'] == board['end'] else set()
+    pending = [r for r in board['rows'] if r['mid'] not in done][shard::shards]
     for attempt in range(2):
         failed = []
         for row in pending:
@@ -74,7 +85,7 @@ async def main(shard, shards):
                 save()
                 print(mid, row['author'], stat, flush=True)
             except Exception as exc:
-                print(mid, row['author'], str(exc)[:120], flush=True)
+                print(mid, row['author'], str(exc).splitlines()[0][:100], flush=True)
                 failed.append(row)
                 if any(k in str(exc) for k in ('-352', '412 Precondition', '429 Too Many')):
                     print('暂停此分组，保留已完成的统计')
@@ -82,7 +93,7 @@ async def main(shard, shards):
         if not failed or attempt:
             break
         pending = failed
-        await asyncio.sleep(20)
+        await asyncio.sleep(60)
 
 
 if __name__ == '__main__':
