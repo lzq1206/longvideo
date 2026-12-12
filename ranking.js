@@ -48,6 +48,16 @@ function celebrityFactor(v) {
   return celebrityAccounts.has(String(v.mid)) || celebrityTopics.has(topic(v)) ? 0.12 : 1;
 }
 
+const maxScoredSeconds = 3 * 3600;
+
+// Explicit collections are filtered earlier. Keep ambiguous editions searchable.
+function collectionFactor(v) {
+  const title = v.title.normalize('NFKC').replace(/[\s\u200b]+/g, '').replace(/(\d)一(?=\d)/g, '$1-');
+  const episodes = /(?:第)?[0-9零〇一二三四五六七八九十百两]+[集期季话部回]?[-—–~至到]+[0-9零〇一二三四五六七八九十百两]+[集期季话部回]|(?:^|[^第0-9一二三四五六七八九十百两])[0-9一二三四五六七八九十百两]+[集期话回](?:完整[版篇]|合并版|连播)|全集|全[0-9一二三四五六七八九十百两]+[集期话回]|整季(?:版|连看|完整)|一次性看过瘾/;
+  const marathon = /(?:小时|钟头|分钟|[0-9]h)纯享|纯享.{0,10}(?:完整读懂|全本|通读|连播)|(?:全本|整本|全书)(?:精讲|朗读|解读|通读)/i;
+  return episodes.test(title) || marathon.test(title) ? 0.12 : 1;
+}
+
 // Use the whole catalog so searching or filtering cannot inflate a score.
 function assignWeights(catalog) {
   const topics = new Map();
@@ -62,6 +72,7 @@ function assignWeights(catalog) {
     const key = topic(v);
     v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
     v.celebrityFactor = celebrityFactor(v);
+    v.collectionFactor = collectionFactor(v);
     v.creatorCount = creators.get(creatorKey(v));
     v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
@@ -69,7 +80,7 @@ function assignWeights(catalog) {
 }
 
 const quality = v =>
-  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight * v.celebrityFactor *
+  (Math.min(v.duration, maxScoredSeconds) / (v.partCount || 1) / 1200) * v.collectionFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + Math.log1p(v.followers / 100000));
 
@@ -132,7 +143,8 @@ function dailyRanking(data, now = Date.now()) {
 }
 
 function durationFactor(seconds) {
-  return 2 * seconds / (seconds + 1200);
+  const capped = Math.min(seconds, maxScoredSeconds);
+  return 2 * capped / (capped + 1200);
 }
 
 // Never infer all-upload duration from selected works or a partial page.

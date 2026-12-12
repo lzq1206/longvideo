@@ -347,6 +347,8 @@ function createCardElement(v, globalIdx, batchIdx) {
   scoreRow.innerHTML = `<span class="score-val">质量因子：${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
   const partInfo = v.partCount ? `${v.partCount} P，平均 ${dur(Math.round(v.duration / v.partCount))}` : '分 P 数待核实，暂按 1 P 计分';
   scoreRow.title = `${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · UP 主收录 ${v.creatorCount} 条 ×${v.creatorWeight.toFixed(2)} · ${v.celebrityFactor < 1 ? `明星内容 ×${v.celebrityFactor.toFixed(2)} · ` : ''}${partInfo}`;
+  if (v.duration > maxScoredSeconds) scoreRow.title += ' · 总时长按 3 小时计分';
+  if (v.collectionFactor < 1) scoreRow.title += ' · 疑似合集 ×0.12';
   foot.append(scoreRow);
 
   bodyWrap.append(title, meta, foot);

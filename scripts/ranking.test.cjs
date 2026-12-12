@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {dailyRanking, quantityFactor, quality} = require('../ranking.js');
+const {dailyRanking, quantityFactor, durationFactor, quality} = require('../ranking.js');
 const now = Date.parse('2026-12-12T00:35:00+08:00');
 const end = Date.parse('2026-12-12T00:00:00+08:00') / 1000;
 const start = end - 365 * 86400;
@@ -73,4 +73,22 @@ test('celebrity videos get reduced weight across categories and in creator ranki
   const adjusted = dailyRanking({videos:star}, now).rows[0];
   assert.ok(Math.abs(adjusted.score / normal.score - 0.12) < 1e-12);
   assert.equal(adjusted.top.length,5);
+});
+
+test('duration cap precedes part division and collection penalty applies only once', () => {
+  const v = works(1, 8);
+  for (const item of v) item.duration = 10800;
+  v[1].duration = 36000;
+  v[2].duration = 36000;
+  v[2].parts = 2;
+  v[3].title = '10 小时纯享，完整读懂《金刚经》';
+  v[4].title = '第一季（1一10 集完整版）一次性看过瘾';
+  v[5].title = '第十一集完整版';
+  v[6].title = '第一季（1-10 集完整版）';
+  v[7].title = '独立访谈完整版';
+  dailyRanking({videos:v},now);
+  for (const i of [1,5,7]) assert.equal(quality(v[i]),quality(v[0]));
+  assert.equal(quality(v[2]),quality(v[0])/2);
+  for (const i of [3,4,6]) assert.ok(Math.abs(quality(v[i])/quality(v[0]) - 0.12)<1e-10);
+  assert.equal(durationFactor(36000),durationFactor(10800));
 });
