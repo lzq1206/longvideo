@@ -127,9 +127,8 @@ class ProgrammeFilter(unittest.TestCase):
     def test_creator_work(self):
         for category, title in [
             ("动画综合", "火柴人VS动画师 第十一集"),
-            ("影视杂谈", "一口气看完这部国产电影"),
             ("动漫杂谈", "【番剧饭堂】新番吐槽"),
-            ("国产原创相关", "我自制的动画合集"),
+            ("国产原创相关", "我自制的动画第一集"),
             ("短片", "我和朋友拍了一部电影"),
             ("人文历史", "自制纪录片：故乡"),
         ]:
@@ -149,3 +148,17 @@ class ProgrammeFilter(unittest.TestCase):
                 "page": {"count": 1}, "list": {"vlist": [{"bvid": "B", "typeid": "147"}]}})
             self.assertTrue(asyncio.run(backfill.scan(42, {}, {})))
             video.assert_not_called()
+
+
+class CompilationFilter(unittest.TestCase):
+    def test_collection_titles(self):
+        for title in ["一口气看完全部剧情", "一口气2小时细嗦韩剧", "三季连讲",
+                      "挑战从上海走回深圳合集版", "全部剧情一集看完", "48集全"]:
+            with self.subTest(title=title):
+                self.assertTrue(collect.excluded({"title": title}))
+
+    def test_original_works(self):
+        for title in ["一口气爬上五千米雪山", "万字拆解GTA全系列【第一期】",
+                      "细读经典：代价是你的全部人性", "火柴人VS动画师 第十一集"]:
+            with self.subTest(title=title):
+                self.assertFalse(collect.excluded({"title": title}))

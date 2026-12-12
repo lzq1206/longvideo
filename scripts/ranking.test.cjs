@@ -52,3 +52,12 @@ test('duration includes rejected shorts, preserves five works and leaves incompl
   assert.equal(durationFactor(2400),4/3);
   assert.throws(()=>withDurations(base,[{start:0,end,results:{}}]));
 });
+
+
+test('exclude compilations from the creator ranking but retain individual episodes', () => {
+  const v = works(1, 6);
+  v[0].title = '一口气2小时看完全剧';
+  assert.equal(dailyRanking({videos:v}, now).rows.length, 0);
+  v[0].title = '全系列第一期';
+  assert.equal(dailyRanking({videos:v}, now).rows.length, 1);
+});

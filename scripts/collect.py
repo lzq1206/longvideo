@@ -75,10 +75,23 @@ def is_program(video):
     return bool(REPOST_TITLE.search((video.get("title") or "").strip()))
 
 
+# Titles indicating compiled episodes or one-sitting collections.
+COMPILATION_TITLE = re.compile(
+    r"合集|合辑|合刊|"
+    r"一口气.{0,28}(?:看|读|刷|听|讲|说|盘|补|聊|小时|分钟|细嗦)|"
+    r"(?:一|1)次(?:性)?(?:看|刷|读|听)完|一集看完|"
+    r"(?:[0-9一二三四五六七八九十百]+)集全|"
+    r"(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包)|"
+    r"打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|"
+    r"(?:[0-9一二三四五六七八九十]+)季连(?:讲|看|播)",
+    re.I,
+)
+
+
 def excluded(video):
     category = resolve_category(video)
     title = video.get("title") or ""
-    return bool(is_program(video) or category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
+    return bool(is_program(video) or COMPILATION_TITLE.search(title) or category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
                 or CROSS_CATEGORY_PREVIEW.search(title)
                 or (GAME_CATEGORY.search(category) and GAME_PREVIEW.search(title)))
 

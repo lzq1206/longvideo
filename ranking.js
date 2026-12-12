@@ -17,6 +17,8 @@ const excludedTitle = new RegExp(
   'i'
 );
 
+const compilationTitle = /合集|合辑|合刊|一口气.{0,28}(?:看|读|刷|听|讲|说|盘|补|聊|小时|分钟|细嗦)|(?:一|1)次(?:性)?(?:看|刷|读|听)完|一集看完|(?:[0-9一二三四五六七八九十百]+)集全|(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包)|打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|(?:[0-9一二三四五六七八九十]+)季连(?:讲|看|播)/i;
+
 const gameCategory = new RegExp("游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", 'i');
 const gamePreview = new RegExp("前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播|showcase|trailer|preview", 'i');
 const crossCategoryPreview = new RegExp("(?:游戏|新游|手游|网游|版本|DLC).{0,16}(?:前瞻|预告|实机演示|发布会|爆料)|前瞻特别节目|游戏直面会|实机玩法初窥|实机演示|新游试玩", 'i');
@@ -68,6 +70,7 @@ function eligibleVideos(data) {
     v =>
       !excludedCategories.has(v.category) &&
       !excludedTitle.test(v.title) &&
+      !compilationTitle.test(v.title) &&
       !isGamePreview(v) &&
       v.duration >= 1200 &&
       v.views >= 500000 &&
