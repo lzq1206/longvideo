@@ -1,13 +1,13 @@
 name: 补全历史视频分类
 
 on:
+  schedule:
+    - cron: '43 */2 * * *'
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/backfill-categories.yml'
-      - 'scripts/backfill_categories.py'
-      - 'scripts/categories.py'
 
 permissions:
   contents: write
@@ -18,15 +18,6 @@ concurrency:
 
 jobs:
   backfill:
-    strategy:
-      fail-fast: false
-      matrix:
-        file:
-          - data/videos.json
-          - data/history-0.json
-          - data/history-1.json
-          - data/history-2.json
-          - data/history-3.json
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,33 +26,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Backfill empty categories and commit checkpoints
-        env:
-          TARGET_FILE: ${{ matrix.file }}
+      - name: Backfill a batch of empty categories
         run: |
+          python -u scripts/backfill_categories.py --limit 220 --delay 1.2
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          save_checkpoint() {
-            git add "$TARGET_FILE"
-            if git diff --cached --quiet; then return; fi
-            git commit -m "补全视频分类 $TARGET_FILE"
-            for attempt in 1 2 3 4 5; do
-              git fetch origin main
-              git rebase origin/main
-              if git push origin HEAD:main; then return; fi
-              sleep 5
-            done
-            exit 1
-          }
-          timeout 120m python -u scripts/backfill_categories.py --file "$TARGET_FILE" --limit 0 --delay 0.6 &
-          worker=$!
-          next_save=90
-          while kill -0 "$worker" 2>/dev/null; do
-            sleep 30
-            if (( SECONDS >= next_save )); then
-              save_checkpoint
-              next_save=$((SECONDS + 300))
-            fi
+          git add data/videos.json data/history-*.json
+          if git diff --cached --quiet; then
+            echo "No category changes to commit."
+            exit 0
+          fi
+          git commit -m "定时补全历史视频分类"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git rebase origin/main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep 5
           done
-          save_checkpoint
-          wait "$worker"
+          exit 1
