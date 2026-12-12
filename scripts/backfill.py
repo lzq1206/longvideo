@@ -58,7 +58,7 @@ async def scan(mid, catalog, progress):
                     if followers is None:
                         followers = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}")["follower"]
                     catalog[bvid] = dict(bvid=bvid, title=item["title"], cover=item["pic"], 
-                                         author=item["owner"]["name"], mid=mid, category=category]
+                                         author=item["owner"]["name"], mid=mid, category=category,
                                          followers=followers, duration=item["duration"], views=views,
                                          published=item["pubdate"], parts=item["videos"])
                     added += 1
