@@ -7,7 +7,7 @@ import zlib
 from pathlib import Path
 
 from categories import TID_MAP, category_index, lookup_category_by_search, resolve_category
-from collect import PATH
+from collect import PATH, is_program
 
 
 def documents():
@@ -55,7 +55,7 @@ async def query(shard, shards, limit, delay, output):
     for path in Path(__file__).parent.glob("manual-categories*.json"):
         known.update(json.loads(path.read_text(encoding="utf-8")))
     missing = {v["bvid"]: v for doc in docs.values() for v in doc["videos"]
-               if v["bvid"] not in known}
+               if v["bvid"] not in known and not is_program(v)}
     queue = sorted(b for b in missing if zlib.crc32(b.encode()) % shards == shard)
     # Change the starting point between runs so unavailable BVs cannot block others.
     if queue:

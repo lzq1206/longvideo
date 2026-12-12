@@ -107,3 +107,45 @@ class Feed(unittest.TestCase):
         self.assertEqual(result["videos"], [{"bvid": "a", "views": 600000, "category": "短片"}, {"bvid": "c"}])
         with self.assertRaises(ValueError):
             merge(before, {"videos": []}, feed)
+
+
+class ProgrammeFilter(unittest.TestCase):
+    def test_official_and_reposted_programmes(self):
+        for record in [
+            {"owner": {"mid": 15773384}},
+            {"author": "哔哩哔哩国创"},
+            {"mid": 7584632, "category": "社会·美食·旅行"},
+            {"category": "国产剧", "author": "个人账号"},
+            {"category": "国产动画"}, {"typeid": "145"}, {"tid": 147},
+            {"redirect_url": "https://www.bilibili.com/bangumi/play/ep123"},
+            {"title": "中国经典动画（合集）"},
+            {"title": "【央视纪录片】《读书的力量》（全5集）精品课"},
+        ]:
+            with self.subTest(record=record):
+                self.assertTrue(collect.excluded(record))
+
+    def test_creator_work(self):
+        for category, title in [
+            ("动画综合", "火柴人VS动画师 第十一集"),
+            ("影视杂谈", "一口气看完这部国产电影"),
+            ("动漫杂谈", "【番剧饭堂】新番吐槽"),
+            ("国产原创相关", "我自制的动画合集"),
+            ("短片", "我和朋友拍了一部电影"),
+            ("人文历史", "自制纪录片：故乡"),
+        ]:
+            self.assertFalse(collect.excluded({"category": category, "title": title}))
+
+    def test_official_account_skipped_before_fetch(self):
+        with patch.object(collect, "fetch") as fetch:
+            self.assertEqual(collect.creator_videos(15773384, 0), [])
+            fetch.assert_not_called()
+
+    def test_no_detail_call_for_programme(self):
+        with patch.dict(sys.modules, {"bilibili_api": Mock()}):
+            import backfill
+        with patch.object(backfill.user, "User") as user, patch.object(asyncio, "sleep", AsyncMock()), \
+                patch.object(backfill.video, "Video") as video:
+            user.return_value.get_videos = AsyncMock(return_value={
+                "page": {"count": 1}, "list": {"vlist": [{"bvid": "B", "typeid": "147"}]}})
+            self.assertTrue(asyncio.run(backfill.scan(42, {}, {})))
+            video.assert_not_called()

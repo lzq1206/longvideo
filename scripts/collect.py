@@ -39,10 +39,46 @@ CROSS_CATEGORY_PREVIEW = re.compile(
 )
 
 
+# Licensed full programmes use dedicated zones. Animation/film commentary,
+# original shorts and creator-made variety shows share normal upload zones.
+PROGRAM_ZONES = {
+    "国产电影", "华语电影", "欧美电影", "日本电影", "其他国家", "其他电影", "电影",
+    "国产剧", "海外剧", "电视剧", "连载动画", "完结动画", "国产动画", "番剧",
+    "布袋戏", "动态漫·广播剧", "官方延伸",
+}
+PROGRAM_TIDS = {13, 23, 32, 33, 83, 145, 146, 147, 152, 153, 169, 185, 187, 195}
+PROGRAM_ACCOUNTS = {15773384, 98627270, 7584632}
+PROGRAM_NAME = re.compile(r"(?:哔哩哔哩|bilibili)(?:电影|番剧|国创|电视剧|纪录片|综艺|影视)(?:官方)?", re.I)
+PROGRAM_URL = re.compile(r"^(?:(?:https?:)?//(?:www\.|m\.)?bilibili\.com)?/bangumi/play/(?:ep|ss)\d+", re.I)
+REPOST_TITLE = re.compile(
+    r"^(?:中国)?经典动画[（(](?:合集|全集)[）)]"
+    r"|^【(?:央视|CCTV|BBC|NHK|国家地理)纪录片】.*(?:全\s*\d+\s*集|第\s*\d+\s*集|全集)"
+    r"|^【(?:搬运|转载)】.{0,35}(?:动画片|动画全集|电影正片|电视剧|纪录片)"
+    r"|(?:动画片|美术片|电视剧|电影正片|纪录片).{0,15}(?:集锦搬运|全集搬运|整季搬运)$", re.I
+)
+
+
+def is_program(video):
+    owner = video.get("owner") or {}
+    mid = owner.get("mid") or video.get("mid")
+    name = owner.get("name") or video.get("author") or ""
+    if str(mid).isdigit() and int(mid) in PROGRAM_ACCOUNTS:
+        return True
+    if PROGRAM_NAME.fullmatch(name.strip()) or resolve_category(video) in PROGRAM_ZONES:
+        return True
+    for key in ("tid", "typeid"):
+        tid = video.get(key)
+        if str(tid).isdigit() and int(tid) in PROGRAM_TIDS:
+            return True
+    if any(PROGRAM_URL.match(video.get(k) or "") for k in ("redirect_url", "url", "uri")):
+        return True
+    return bool(REPOST_TITLE.search((video.get("title") or "").strip()))
+
+
 def excluded(video):
     category = resolve_category(video)
     title = video.get("title") or ""
-    return bool(category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
+    return bool(is_program(video) or category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
                 or CROSS_CATEGORY_PREVIEW.search(title)
                 or (GAME_CATEGORY.search(category) and GAME_PREVIEW.search(title)))
 
@@ -129,12 +165,14 @@ POWER_UP = {
 
 
 def creator_videos(mid, round_number, fallback=()):
+    if mid in PROGRAM_ACCOUNTS:
+        return []
     works = fetch(f"https://api.bilibili.com/x/space/masterpiece?vmid={mid}")["list"]
-    works = [item for item in works if item.get("owner", {}).get("mid") == mid]
+    works = [item for item in works if item.get("owner", {}).get("mid") == mid and not excluded(item)]
     if not works:
         try:
             pinned = fetch(f"https://api.bilibili.com/x/space/top/arc?vmid={mid}")
-            if pinned.get("owner", {}).get("mid") == mid:
+            if pinned.get("owner", {}).get("mid") == mid and not excluded(pinned):
                 works = [pinned]
         except RuntimeError as exc:
             if "53016" not in str(exc):
@@ -310,6 +348,11 @@ def main():
             duration, views = item.get("duration"), item.get("stat", {}).get("view")
             mid, bvid = item.get("owner", {}).get("mid"), item.get("bvid", "")
             if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or views < 500000 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not item.get("pubdate"):
+                continue
+            # Filter the raw response before requesting any additional metadata.
+            if is_program(item):
+                seen.add(bvid)
+                videos.pop(bvid, None)
                 continue
             category = merge_metadata(item, videos.get(bvid), known)
             if excluded({**item, "category": category}):
