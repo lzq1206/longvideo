@@ -41,6 +41,13 @@ function creatorKey(v) {
   return v.mid > 0 ? String(v.mid) : 'name:' + v.author;
 }
 
+// Celebrity accounts retain this adjustment even when their category changes.
+const celebrityAccounts = new Set(['3670216']); // TF 家族
+const celebrityTopics = new Set(['明星综合', '明星舞蹈', 'CP安利', '颜值安利']);
+function celebrityFactor(v) {
+  return celebrityAccounts.has(String(v.mid)) || celebrityTopics.has(topic(v)) ? 0.12 : 1;
+}
+
 // Use the whole catalog so searching or filtering cannot inflate a score.
 function assignWeights(catalog) {
   const topics = new Map();
@@ -54,6 +61,7 @@ function assignWeights(catalog) {
   for (const v of catalog) {
     const key = topic(v);
     v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
+    v.celebrityFactor = celebrityFactor(v);
     v.creatorCount = creators.get(creatorKey(v));
     v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
@@ -61,7 +69,7 @@ function assignWeights(catalog) {
 }
 
 const quality = v =>
-  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight *
+  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight * v.celebrityFactor *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + Math.log1p(v.followers / 100000));
 
@@ -152,7 +160,7 @@ function withDurations(board, batches) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {dailyRanking, quality, quantityFactor, durationFactor, withDurations};
+  module.exports = {dailyRanking, quality, quantityFactor, durationFactor, withDurations, celebrityFactor};
   if (require.main === module) {
     const fs = require('node:fs');
     let ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));

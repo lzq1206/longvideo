@@ -61,3 +61,16 @@ test('exclude compilations from the creator ranking but retain individual episod
   v[0].title = '全系列第一期';
   assert.equal(dailyRanking({videos:v}, now).rows.length, 1);
 });
+
+test('celebrity videos get reduced weight across categories and in creator rankings', () => {
+  const {celebrityFactor} = require('../ranking.js');
+  assert.equal(celebrityFactor({mid:3670216,category:'日常'}),0.12);
+  assert.equal(celebrityFactor({mid:123,category:'明星综合'}),0.12);
+  assert.equal(celebrityFactor({mid:123,category:'综艺'}),1);
+  const base = works(1, 6);
+  const star = base.map(v=>({...v, mid:3670216}));
+  const normal = dailyRanking({videos:base}, now).rows[0];
+  const adjusted = dailyRanking({videos:star}, now).rows[0];
+  assert.ok(Math.abs(adjusted.score / normal.score - 0.12) < 1e-12);
+  assert.equal(adjusted.top.length,5);
+});
