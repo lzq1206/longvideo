@@ -10,6 +10,9 @@ on:
       - 'style.css'
       - 'data/videos.json'
       - 'data/archive.json'
+      - 'data/history-*.json'
+      - 'scripts/categories.py'
+      - 'scripts/manual-categories*.json'
       - 'scripts/publish.py'
       - '.github/workflows/pages.yml'
   workflow_run:

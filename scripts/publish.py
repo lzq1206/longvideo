@@ -11,7 +11,9 @@ videos = {}
 histories = [json.loads(path.read_text(encoding="utf-8"))
              for path in sorted(PATH.parent.glob("history-*.json"))]
 groups = (*histories, archive, snapshot)
-known = json.loads(Path("scripts/manual-categories.json").read_text(encoding="utf-8"))
+known = {}
+for path in sorted(Path(__file__).parent.glob("manual-categories*.json")):
+    known.update(json.loads(path.read_text(encoding="utf-8")))
 known.update(category_index(groups))
 for group in groups:
     for video in group["videos"]:

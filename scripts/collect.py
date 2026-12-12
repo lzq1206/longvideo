@@ -4,7 +4,7 @@ import re
 import sys
 import time
 import urllib.request
-from categories import resolve_category
+from categories import category_index, resolve_category
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATH = ROOT / "data" / "videos.json"
@@ -51,7 +51,7 @@ def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=25) as response:
         result = json.load(response)
     if result.get("code") != 0:
-        raise RuntimeError("B站接口返回: " + str(result.get("message", result.get("code"))))
+        raise RuntimeError(f"B站接口返回 {result.get('code')}: {result.get('message', '')}")
     data = result["data"]
     if isinstance(data, list):
         return {"list": data}
@@ -166,15 +166,41 @@ def backfill_parts(values):
     print("待补分P数量", sum(not v.get("parts") for v in values))
 
 
+def merge_metadata(item, previous, categories):
+    """Keep category evidence even when a second feed repeats a BV."""
+    bvid = item["bvid"]
+    cat = resolve_category(item, fallback=categories.get(bvid, ""))
+    if cat:
+        categories[bvid] = cat
+        if previous is not None:
+            previous["category"] = cat
+    if previous is not None and not previous.get("parts"):
+        parts = item.get("videos")
+        if type(parts) is int and parts > 0:
+            previous["parts"] = parts
+    return cat
+
+
 def main():
     try:
         snapshot = json.loads(PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
         snapshot = {}
     previous = snapshot.get("videos", [])
+    archives = [json.loads(p.read_text(encoding="utf-8"))
+                for p in [*sorted(PATH.parent.glob("history-*.json")), PATH.with_name("archive.json")]
+                if p.exists()]
+    known = category_index([*archives, snapshot])
+    for v in previous:
+        if v.get("bvid") in known:
+            v["category"] = known[v["bvid"]]
     history = snapshot.get("weekly_next_check", {})
     videos = {v["bvid"]: v for v in previous if isinstance(v, dict) and v.get("bvid")}
     cached_fans = {v["mid"]: v["followers"] for v in previous if isinstance(v.get("mid"), int) and isinstance(v.get("followers"), int) and v["followers"] >= 0}
+    for group in archives:
+        for v in group["videos"]:
+            if isinstance(v.get("followers"), int) and v["followers"] >= 0:
+                cached_fans.setdefault(v["mid"], v["followers"])
     checked, failures, accepted = {}, 0, 0
     previous_ids = set(videos)
     seen = set()
@@ -207,8 +233,8 @@ def main():
     rotation = snapshot.get("power_up_rotation", 0)
     # Add each historical account to regular rotation after its full scan.
     completed = set()
-    for file in PATH.parent.glob("history-*.json"):
-        progress = json.loads(file.read_text(encoding="utf-8"))["progress"]
+    for group in archives:
+        progress = group.get("progress", {})
         completed.update(int(uid) for uid, state in progress.items() if state["complete"])
     pools = {year: list(pair) for year, pair in POWER_UP.items()}
     roster = json.loads((ROOT / "scripts/power_up.json").read_text(encoding="utf-8"))
@@ -268,13 +294,15 @@ def main():
             mid, bvid = item.get("owner", {}).get("mid"), item.get("bvid", "")
             if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or views < 500000 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not item.get("pubdate"):
                 continue
-            if excluded(item):
+            category = merge_metadata(item, videos.get(bvid), known)
+            if excluded({**item, "category": category}):
+                seen.add(bvid)
                 videos.pop(bvid, None)
                 continue
             if bvid in seen:
                 continue
             seen.add(bvid)
-            if (issue or source in related) and mid in cached_fans and mid not in checked:
+            if (issue or source in related or source in creators) and mid in cached_fans and mid not in checked:
                 checked[mid] = cached_fans[mid]
             if mid not in checked:
                 try:
@@ -297,7 +325,7 @@ def main():
             parts = item.get("videos")
             if type(parts) is not int or parts < 1:
                 parts = videos.get(bvid, {}).get("parts")
-            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category":resolve_category(item, fallback=videos.get(bvid, {}).get("category", "")), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
         if source in sections:
             print(f"分区 {sections[source]} 候选 {len(data['list'])} 条，净增 {len(videos) - previous_size} 条")
