@@ -128,14 +128,24 @@ POWER_UP = {
 }
 
 
-def creator_videos(mid, round_number):
+def creator_videos(mid, round_number, fallback=()):
     works = fetch(f"https://api.bilibili.com/x/space/masterpiece?vmid={mid}")["list"]
     works = [item for item in works if item.get("owner", {}).get("mid") == mid]
     if not works:
-        pinned = fetch(f"https://api.bilibili.com/x/space/top/arc?vmid={mid}")
-        if pinned.get("owner", {}).get("mid") != mid:
+        try:
+            pinned = fetch(f"https://api.bilibili.com/x/space/top/arc?vmid={mid}")
+            if pinned.get("owner", {}).get("mid") == mid:
+                works = [pinned]
+        except RuntimeError as exc:
+            if "53016" not in str(exc):
+                raise
+    if not works:
+        # With no pin, seed recommendations from a previously verified upload.
+        if not fallback:
             return []
-        works = [pinned]
+        seed = fallback[round_number % len(fallback)]
+        rows = fetch(API + "archive/related?bvid=" + seed)["list"]
+        return [row for row in rows if row.get("owner", {}).get("mid") == mid]
     seeds = [v for v in works if (v.get("duration") or 0) >= 1200 and not excluded(v)] or works
     seed = seeds[round_number % len(seeds)].get("bvid", "")
     if re.fullmatch(r"BV[0-9A-Za-z]{10}", seed):
@@ -250,6 +260,12 @@ def main():
             if mid not in creators.values():
                 creators[f"power-up/{year}"] = mid
                 break
+    seeds_by_mid = {mid: {} for mid in creators.values()}
+    for group in [snapshot, *archives]:
+        for v in group.get("videos", []):
+            if (v["mid"] in seeds_by_mid and re.fullmatch(r"BV[0-9A-Za-z]{10}", v["bvid"])
+                    and not excluded(v)):
+                seeds_by_mid[v["mid"]][v["bvid"]] = None
     sources.extend(creators)
     creator_added = 0
     weekly_unavailable = False
@@ -270,7 +286,8 @@ def main():
         incomplete = False
         try:
             if source in creators:
-                works = creator_videos(creators[source], rotation // 2)
+                mid = creators[source]
+                works = creator_videos(mid, rotation // 2, list(seeds_by_mid[mid]))
                 data = {"list": works}
             else:
                 data = fetch(API + source)
