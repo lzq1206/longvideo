@@ -1,0 +1,64 @@
+name: 核实充电专属视频
+on:
+  schedule:
+    - cron: '50 */3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/charging.yml', 'scripts/charging.py']
+permissions:
+  contents: read
+concurrency:
+  group: charging
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'schedule' && '[0]' || '[0,1,2,3,4,5,6,7]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet bilibili-api-python==17.4.2 aiohttp
+      - name: 按 BV 核实访问权限
+        run: |
+          mkdir -p _site/data
+          python scripts/publish.py
+          python -u scripts/charging.py ${{ matrix.shard }} ${{ strategy.job-total }} ${{ github.event_name == 'schedule' && '150' || '0' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flags-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: flags-*.json
+          retention-days: 1
+  save:
+    needs: check
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flags-*
+          merge-multiple: true
+      - run: |
+          python scripts/charging.py merge flags-*.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add metadata/charging.json
+          git diff --cached --quiet && exit 0
+          git commit -m '更新充电专属状态'
+          for attempt in 1 2 3 4; do
+            git pull --rebase origin main
+            git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
