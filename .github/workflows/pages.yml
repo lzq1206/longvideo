@@ -11,13 +11,14 @@ on:
       - 'style.css'
       - 'data/videos.json'
       - 'data/archive.json'
+      - 'metadata/charging.json'
       - 'data/history-*.json'
       - 'scripts/categories.py'
       - 'scripts/manual-categories*.json'
       - 'scripts/publish.py'
       - '.github/workflows/pages.yml'
   workflow_run:
-    workflows: ['更新热门长视频', '百大历史补录', '补全历史视频分类', '每日优质UP主排行']
+    workflows: ['更新热门长视频', '百大历史补录', '补全历史视频分类', '每日优质UP主排行', '核实充电专属视频']
     types: [completed]
   workflow_dispatch:
 
@@ -45,7 +46,7 @@ jobs:
           mkdir -p _site/data
           cp index.html ranking.js app.js style.css favicon.svg _site/
           python scripts/publish.py
-          if [ -f data/creators.json ]; then cp data/creators.json _site/data/; else node ranking.js; fi
+          test -f _site/data/creators.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

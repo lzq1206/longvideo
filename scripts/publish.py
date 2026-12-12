@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from categories import category_index
+from charging import annotate, read_cache
 from collect import PATH, excluded, is_program
 
 snapshot = json.loads(PATH.read_text(encoding="utf-8"))
@@ -27,6 +28,17 @@ for group in groups:
             videos[video["bvid"]] = video
 
 snapshot["videos"] = sorted(videos.values(), key=lambda v: v["published"], reverse=True)
+access = read_cache()
+annotate(snapshot["videos"], access)
+# The ranking is daily, but access can change independently of its scores.
+board_path = PATH.with_name("creators.json")
+if board_path.exists():
+    board = json.loads(board_path.read_text(encoding="utf-8"))
+    for row in board["rows"]:
+        annotate(row["top"], access)
+    Path("_site/data/creators.json").write_text(
+        json.dumps(board, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+    )
 snapshot["updated"] = max(group.get("updated", 0) for group in (*histories, archive, snapshot))
 Path("_site/data/videos.json").write_text(
     json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"

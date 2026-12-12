@@ -260,6 +260,13 @@ function createCoverElement(v) {
   time.textContent = v.partCount > 1 ? `${v.partCount}P · ${dur(v.duration)}` : dur(v.duration);
 
   cover.append(scrim, time);
+  if (v.charging === true) {
+    const badge = document.createElement('span');
+    badge.className = 'charging-badge';
+    badge.title = 'B站充电专属视频';
+    badge.innerHTML = '<svg width="11" height="13" viewBox="0 0 12 16" aria-hidden="true"><path fill="currentColor" d="M7 0 1 9h4l-1 7 7-10H7z"/></svg>充电专属';
+    cover.append(badge);
+  }
   return cover;
 }
 
