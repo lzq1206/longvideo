@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/backfill-categories.yml'
-      - 'scripts/manual-categories.json'
+      - 'scripts/verified-tids.json'
 
 permissions:
   contents: read

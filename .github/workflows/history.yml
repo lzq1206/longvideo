@@ -36,13 +36,13 @@ jobs:
           file="data/history-$SHARD.json"
           save_checkpoint() {
             if [ ! -f history-result.json ]; then return; fi
-            cp history-result.json "$file"
-            git add "$file"
-            if git diff --cached --quiet; then return; fi
-            git commit -m "百大投稿补录进度 $SHARD"
             for attempt in 1 2 3 4; do
               git fetch origin main
-              git rebase origin/main
+              git reset --hard FETCH_HEAD
+              python scripts/merge_history.py "$file"
+              git add "$file"
+              if git diff --cached --quiet; then return; fi
+              git commit -m "百大投稿补录进度 $SHARD"
               if git push origin HEAD:main; then return; fi
               sleep 5
             done

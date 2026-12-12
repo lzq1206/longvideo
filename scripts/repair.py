@@ -6,7 +6,7 @@ import time
 import zlib
 from pathlib import Path
 
-from categories import category_index, lookup_category_by_search, resolve_category
+from categories import TID_MAP, category_index, lookup_category_by_search, resolve_category
 from collect import PATH
 
 
@@ -21,17 +21,24 @@ def apply(files):
     for file in files:
         known.update(json.loads(Path(file).read_text(encoding="utf-8")))
     known.update(category_index(docs.values()))
+    # Repair only specific BVs confirmed against the detail API, never a whole
+    # label: e.g. "短片" may be valid or the legacy, incorrect mapping for 85.
+    corrections = json.loads(Path(__file__).with_name("verified-tids.json").read_text(encoding="utf-8"))
     remaining = set()
     for path, doc in docs.items():
         count = 0
         for v in doc["videos"]:
             b = v["bvid"]
-            if not resolve_category({"category": v.get("category")}):
-                if known.get(b):
-                    v["category"] = known[b]
-                    count += 1
-                else:
-                    remaining.add(b)
+            cat = resolve_category(v) or known.get(b)
+            if b in corrections:
+                former, tid = corrections[b]
+                if cat == former:
+                    cat = TID_MAP[tid]
+            if not cat:
+                remaining.add(b)
+            elif v.get("category") != cat:
+                v["category"] = cat
+                count += 1
         if count:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n",
@@ -45,7 +52,8 @@ async def query(shard, shards, limit, delay, output):
     from bilibili_api import video
     docs = documents()
     known = category_index(docs.values())
-    known.update(json.loads(Path("scripts/manual-categories.json").read_text(encoding="utf-8")))
+    for path in Path(__file__).parent.glob("manual-categories*.json"):
+        known.update(json.loads(path.read_text(encoding="utf-8")))
     missing = {v["bvid"]: v for doc in docs.values() for v in doc["videos"]
                if v["bvid"] not in known}
     queue = sorted(b for b in missing if zlib.crc32(b.encode()) % shards == shard)

@@ -3,7 +3,7 @@
 const DATA_URL = './data/videos.json';
 
 const excludedCategories = new Set([
-  'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
+  'AI音乐', '音乐粉丝饭拍', '电台', 'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
   '演奏', '电音', '翻唱', '职业职场', '说唱', '课程教育', '音乐', '音乐教学',
   '音乐现场', '音乐综合'
 ]);

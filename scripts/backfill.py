@@ -17,22 +17,43 @@ def seconds(length):
     return result
 
 
-async def scan(mid, catalog, progress):
+async def scan(mid, catalog, progress, checkpoint=lambda: None):
     account = user.User(mid)
+    previous = progress.get(str(mid), {})
     seen = set()
+    skipped = 0
+    first = None
+    next_page = 1
     page = 1
     expected = None
     missing = 0
     added = 0
     followers = next((v["followers"] for v in catalog.values() if v["mid"] == mid), None)
+    def mark():
+        progress[str(mid)] = dict(scanned=skipped + len(seen), expected=expected, unresolved=missing,
+                                  added=added, complete=False, first=first, next_page=next_page)
+
     try:
         while expected is None or (page - 1) * 30 < expected:
             await asyncio.sleep(1)
             response = await account.get_videos(pn=page, ps=30)
-            expected = response["page"]["count"]
+            count = response["page"]["count"]
+            if expected is not None and expected != count:
+                next_page = 1
+                return False
+            expected = count
             rows = response["list"]["vlist"]
             if not rows:
                 break
+            if page == 1:
+                first = rows[0]["bvid"]
+                resume = previous.get("next_page", 1)
+                if (first == previous.get("first") and previous.get("expected") == expected
+                        and 1 < resume <= (expected + 29) // 30):
+                    page = next_page = resume
+                    skipped = (page - 1) * 30
+                    continue
+            before = len(seen)
             for row in rows:
                 bvid = row["bvid"]
                 if bvid in seen:
@@ -40,7 +61,11 @@ async def scan(mid, catalog, progress):
                 seen.add(bvid)
                 row_typeid = row.get("typeid")
                 row_cat = resolve_category(row, typeid=row_typeid)
-                if bvid in catalog or excluded({**row, "category": row_cat}):
+                if bvid in catalog:
+                    if row_cat and not catalog[bvid].get("category"):
+                        catalog[bvid]["category"] = row_cat
+                    continue
+                if excluded({**row, "category": row_cat}):
                     continue
                 if isinstance(row.get("play"), int) and row["play"] < 500000:
                     continue
@@ -67,15 +92,24 @@ async def scan(mid, catalog, progress):
                     print(bvid, type(exc).__name__, str(exc)[:80])
                     if missing >= 5:
                         return False
+            if len(seen) - before != min(30, expected - (page - 1) * 30):
+                next_page = 1
+                return False
             page += 1
+            if not missing:
+                next_page = page
+            mark()
+            checkpoint()
     except Exception as exc:
         print(mid, type(exc).__name__, str(exc)[:120])
         return False
     finally:
-        progress[str(mid)] = dict(scanned=len(seen), expected=expected, unresolved=missing,
-                                  added=added, complete=False)
-        print(f"UID {mid}: scanned {len(seen)}/{expected}, added {added}, unresolved {missing}", flush=True)
-    return len(seen) == expected and not missing
+        if first is None and previous.get("next_page", 1) > 1:
+            progress[str(mid)] = previous
+        else:
+            mark()
+        print(f"UID {mid}: scanned {skipped + len(seen)}/{expected}, added {added}, unresolved {missing}", flush=True)
+    return skipped + len(seen) == expected and not missing
 
 
 async def main():
@@ -93,12 +127,13 @@ async def main():
             if v["bvid"] not in catalog:
                 base.add(v["bvid"])
                 catalog[v["bvid"]] = v
-    for creator in selected:
-        mid = creator["mid"]
-        if progress.get(str(mid), {}).get("complete"):
-            continue
-        complete = await scan(mid, catalog, progress)
-        progress[str(mid)]["complete"] = complete
+    last_save = 0
+
+    def save(force=False):
+        nonlocal last_save
+        if not force and time.monotonic() - last_save < 60:
+            return
+        last_save = time.monotonic()
         archive["videos"] = [v for k, v in catalog.items() if k not in base]
         archive["updated"] = int(time.time())
         output = Path("history-result.json")
@@ -106,6 +141,14 @@ async def main():
         tmp.write_text(json.dumps(archive, ensure_ascii=False, separators=(",", ":")) + "\n",
                        encoding="utf-8")
         tmp.replace(output)
+
+    for creator in selected:
+        mid = creator["mid"]
+        if progress.get(str(mid), {}).get("complete"):
+            continue
+        complete = await scan(mid, catalog, progress, save)
+        progress[str(mid)]["complete"] = complete
+        save(force=True)
     print("Completed", sum(x["complete"] for x in progress.values()), "of", len(selected))
 
 
