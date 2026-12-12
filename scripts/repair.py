@@ -1,12 +1,13 @@
 """Look up missing BVs in batches, then replay verified answers on fresh data."""
 import argparse
+import asyncio
 import json
 import time
 import zlib
 from pathlib import Path
 
 from categories import category_index, lookup_category_by_search, resolve_category
-from collect import API, PATH, fetch
+from collect import PATH
 
 
 def documents():
@@ -40,7 +41,8 @@ def apply(files):
     print("剩余未分类 BV", len(remaining))
 
 
-def query(shard, shards, limit, delay, output):
+async def query(shard, shards, limit, delay, output):
+    from bilibili_api import video
     docs = documents()
     known = category_index(docs.values())
     known.update(json.loads(Path("scripts/manual-categories.json").read_text(encoding="utf-8")))
@@ -56,12 +58,12 @@ def query(shard, shards, limit, delay, output):
     failures = 0
     for i, b in enumerate(queue[:limit or None], 1):
         try:
-            item = fetch(API + "wbi/view?bvid=" + b)
+            item = await video.Video(bvid=b).get_info()
             if item.get("bvid") != b:
                 raise ValueError("BV mismatch")
             cat = resolve_category(item)
             if not cat:
-                time.sleep(delay)
+                await asyncio.sleep(delay)
                 cat = lookup_category_by_search(b)
             if cat:
                 found[b] = cat
@@ -74,7 +76,7 @@ def query(shard, shards, limit, delay, output):
         if i % 50 == 0:
             output.write_text(json.dumps(found, ensure_ascii=False))
             print(i, "已补齐", len(found), flush=True)
-        time.sleep(delay)
+        await asyncio.sleep(delay)
     output.write_text(json.dumps(found, ensure_ascii=False))
     print("待查", len(queue), "本批查到", len(found))
 
@@ -91,4 +93,4 @@ if __name__ == "__main__":
     if args.apply is not None:
         apply(args.apply)
     else:
-        query(args.shard, args.shards, args.limit, args.delay, args.output)
+        asyncio.run(query(args.shard, args.shards, args.limit, args.delay, args.output))
