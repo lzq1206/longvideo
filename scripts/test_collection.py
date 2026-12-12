@@ -96,3 +96,14 @@ class CreatorFallback(unittest.TestCase):
         self.assertEqual(resolve_category({"tid": 85}), "小剧场")
         self.assertEqual(resolve_category({"tid": 257}), "配音")
         self.assertEqual(resolve_category({"tid": 252}), "仿妆cos")
+
+class Feed(unittest.TestCase):
+    def test_replay_concurrent_category_changes(self):
+        from merge_feed import merge
+        before = {"videos": [{"bvid": "a", "category": ""}, {"bvid": "b", "category": ""}]}
+        after = {"videos": [{"bvid": "a", "category": "短片"}, {"bvid": "b", "category": "校园学习"}]}
+        feed = {"videos": [{"bvid": "a", "views": 600000}, {"bvid": "b"}, {"bvid": "c"}]}
+        result = merge(before, after, feed)
+        self.assertEqual(result["videos"], [{"bvid": "a", "views": 600000, "category": "短片"}, {"bvid": "c"}])
+        with self.assertRaises(ValueError):
+            merge(before, {"videos": []}, feed)
