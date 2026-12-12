@@ -1064,11 +1064,29 @@ main {
   .masonry.list-mode .card-foot { display: none; }
 }
 
+.mobile-label, .drawer[hidden] { display: none; }
+.drawer-body { overscroll-behavior: contain; }
+.drawer-block p + h3 { margin-top: 18px; }
 @media (max-width: 720px) {
-  .masthead-inner { padding: 0 16px; gap: 10px; }
-  .brand-divider, .live-meta, .text-btn, .kbd-hint { display: none; }
-  .search-box { width: 160px; }
-  .search-box:focus-within { width: 195px; }
+  .masthead-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: auto;
+    padding: 8px 16px 10px;
+    gap: 6px 10px;
+  }
+  .brand-divider, .live-meta, .desktop-label, .kbd-hint { display: none; }
+  .mobile-label { display: inline; }
+  .header-actions { display: contents; }
+  .icon-group { grid-area: 1 / 2; }
+  .brand { gap: 6px; }
+  .brand-title { font-size: clamp(14px, 4vw, 18px); }
+  .text-btn { padding: 0 8px; color: var(--accent); }
+  .search-box, .search-box:focus-within { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .search-box input { min-width: 0; font-size: 16px; }
+  .search-box input::placeholder { font-size: 13px; }
+  .drawer-body { padding: 18px 18px calc(32px + env(safe-area-inset-bottom)); }
+  .drawer-head { padding: 16px 18px; }
   main { padding: 10px 16px 36px; }
   .sort-tabs { gap: 16px; }
   .sort-tabs button { font-size: 13px; }
@@ -1164,4 +1182,11 @@ main {
   padding: 3px 5px;
   font-size: 10px;
   gap: 1px;
+}
+
+@media (max-width: 360px) {
+  .masthead-inner { padding-inline: 10px; column-gap: 4px; }
+  .icon-group { gap: 3px; }
+  .text-btn { padding-inline: 4px; }
+  .brand-mark { width: 19px; }
 }
