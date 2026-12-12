@@ -159,8 +159,8 @@ if (typeof module !== 'undefined') {
       const previous = JSON.parse(fs.readFileSync('data/creators.json', 'utf8'));
       if (previous.end === ranking.end) {
         const results = {};
-        for (const {mid, uploads, seconds, shorts} of previous.rows) {
-          if (uploads) results[mid] = {uploads, seconds, shorts};
+        for (const {mid, uploads, seconds, shorts, unavailable = 0} of previous.rows) {
+          if (uploads) results[mid] = {uploads, seconds, shorts, unavailable};
         }
         batches.unshift({start: previous.start, end: previous.end, results});
       }

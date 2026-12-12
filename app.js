@@ -465,6 +465,7 @@ function createCreator(row) {
   const stats = boardElement('div', 'creator-calc');
   stats.append(boardElement('strong', 'creator-average', '平均 ' + length),
     document.createTextNode(' · 全部 ' + row.uploads + ' 部 · 其中不足 20 分钟 ' + row.shorts + ' 部'));
+  if (row.unavailable) stats.append(document.createTextNode(' · 另有 ' + row.unavailable + ' 部不可访问，未计入'));
   info.append(name, stats, boardElement('div', 'creator-calc',
     '入选 ' + row.count + ' 部 · 质量均值 ' + row.mean.toFixed(2) +
     ' × 数量 ' + row.factor.toFixed(3) + ' × 时长 ' + row.lengthFactor.toFixed(3)));

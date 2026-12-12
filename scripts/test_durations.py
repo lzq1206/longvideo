@@ -17,7 +17,7 @@ class AllSubmissions(TestCase):
         api.get_videos = AsyncMock(side_effect=[page(rows), page([rows[2],
             {'bvid': '30', 'created': 100, 'length': '20:00'}])])
         self.assertEqual(asyncio.run(scan(api, 100, 200, 0)), {
-            'uploads': 29, 'seconds': 27*30+3723+1200, 'shorts': 27})
+            'unavailable': 0, 'uploads': 29, 'seconds': 27*30+3723+1200, 'shorts': 27})
         self.assertEqual(seconds('90:20'), 5420)
 
     def test_missing_page_is_not_a_full_sample(self):

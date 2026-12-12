@@ -19,12 +19,21 @@ def seconds(value):
 
 async def scan(account, start, end, delay=1.4):
     posted = {}
+    unavailable = set()
     expected = None
     page = 1
     seen = set()
     while True:
         await asyncio.sleep(delay)
-        response = await account.get_videos(pn=page, ps=30)
+        for retry in range(4):
+            try:
+                response = await account.get_videos(pn=page, ps=30)
+                break
+            except Exception as exc:
+                if retry == 3 or '412' not in str(exc):
+                    raise
+                print('等待后重试投稿页', page, flush=True)
+                await asyncio.sleep(10 * 2 ** retry)
         count = int(response['page']['count'])
         rows = response['list']['vlist']
         if expected is not None and count != expected:
@@ -47,7 +56,14 @@ async def scan(account, start, end, delay=1.4):
                 except ValueError:
                     from bilibili_api import video
                     await asyncio.sleep(delay)
-                    detail = await video.Video(bvid=bv).get_info()
+                    try:
+                        detail = await video.Video(bvid=bv).get_info()
+                    except Exception as exc:
+                        if getattr(exc, 'code', None) == -404 or '错误代码：-404' in str(exc):
+                            print('无时长且详情不可用', bv, row.get('title'), flush=True)
+                            unavailable.add(bv)
+                            continue
+                        raise
                     if detail.get('bvid') != bv or not detail.get('duration', 0) > 0:
                         raise ValueError(f'unknown duration {bv}')
                     posted[bv] = int(detail['duration'])
@@ -58,7 +74,7 @@ async def scan(account, start, end, delay=1.4):
         if len(seen) == before or page * 30 >= expected or len(rows) < 30:
             raise ValueError(f'incomplete pagination {len(seen)}/{expected}')
         page += 1
-    return {'uploads': len(posted), 'seconds': sum(posted.values()),
+    return {'unavailable': len(unavailable - posted.keys()), 'uploads': len(posted), 'seconds': sum(posted.values()),
             'shorts': sum(t < 1200 for t in posted.values())}
 
 
