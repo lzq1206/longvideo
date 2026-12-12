@@ -33,3 +33,22 @@ test('rapidly diminishing bonus', () => {
   assert.deepEqual([6,9,12].map(quantityFactor), [1,1.1,1.15]);
   assert.ok(quantityFactor(60) < 1.2 && quantityFactor(60) > 1.19);
 });
+
+test('duration includes rejected shorts, preserves five works and leaves incomplete creators unranked', () => {
+  const {withDurations, durationFactor} = require('../ranking.js');
+  const videos = [...works(1,6), ...works(2,6), ...works(3,6)];
+  const base = dailyRanking({videos}, now);
+  const ranked = withDurations(base, [{start, end, results: {
+    1: {uploads: 30, seconds: 18000, shorts: 24},
+    2: {uploads: 6, seconds: 8700, shorts: 0}
+  }}]);
+  assert.deepEqual(ranked.rows.map(r=>r.mid), ['2','1']);
+  assert.equal(ranked.pending[0].mid,'3');
+  const one = ranked.rows[1];
+  assert.equal(one.averageSeconds, 600);
+  assert.equal(one.score, one.mean * one.factor * (2/3));
+  assert.deepEqual(one.top,base.rows.find(r=>r.mid==='1').top);
+  assert.equal(durationFactor(1200),1);
+  assert.equal(durationFactor(2400),4/3);
+  assert.throws(()=>withDurations(base,[{start:0,end,results:{}}]));
+});

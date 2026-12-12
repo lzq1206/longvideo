@@ -120,11 +120,54 @@ function dailyRanking(data, now = Date.now()) {
   return {start, end, rows};
 }
 
+function durationFactor(seconds) {
+  return 2 * seconds / (seconds + 1200);
+}
+
+// Never infer all-upload duration from selected works or a partial page.
+function withDurations(board, batches) {
+  const stats = new Map();
+  for (const batch of batches) {
+    if (batch.start !== board.start || batch.end !== board.end) throw new Error('统计窗口不一致');
+    for (const [mid, stat] of Object.entries(batch.results)) stats.set(mid, stat);
+  }
+  const rows = [], pending = [];
+  for (const row of board.rows) {
+    const stat = stats.get(row.mid);
+    if (!stat || !Number.isSafeInteger(stat.uploads) || stat.uploads < row.count ||
+        !Number.isSafeInteger(stat.seconds) || stat.seconds <= 0) {
+      pending.push({mid: row.mid, author: row.author});
+      continue;
+    }
+    const averageSeconds = stat.seconds / stat.uploads;
+    const lengthFactor = durationFactor(averageSeconds);
+    rows.push({...row, ...stat, averageSeconds, lengthFactor, score: row.mean * row.factor * lengthFactor});
+  }
+  rows.sort((a,b) => b.score - a.score || b.mean - a.mean || Number(a.mid) - Number(b.mid));
+  rows.forEach((row,i) => { row.rank = i + 1; });
+  return {...board, rows, pending};
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = {dailyRanking, quality, quantityFactor};
+  module.exports = {dailyRanking, quality, quantityFactor, durationFactor, withDurations};
   if (require.main === module) {
     const fs = require('node:fs');
-    const ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));
+    let ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));
+    const inputs = process.argv.slice(2);
+    if (inputs[0] !== '--candidates') {
+      const batches = inputs.map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+      const previous = JSON.parse(fs.readFileSync('data/creators.json', 'utf8'));
+      if (previous.end === ranking.end) {
+        const results = {};
+        for (const {mid, uploads, seconds, shorts} of previous.rows) {
+          if (uploads) results[mid] = {uploads, seconds, shorts};
+        }
+        batches.unshift({start: previous.start, end: previous.end, results});
+      }
+      ranking = withDurations(ranking, batches);
+      console.log('待核实', ranking.pending.map(r => r.author));
+      if (!ranking.rows.length) throw new Error('未能取得全年时长，保留上期榜单');
+    }
     fs.writeFileSync('_site/data/creators.json', JSON.stringify(ranking));
     console.log('入榜 UP 主', ranking.rows.length);
   }
