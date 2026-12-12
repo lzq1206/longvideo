@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from bilibili_api import user, video
+from categories import resolve_category
 from collect import PATH, excluded, fetch
 import sys
 
@@ -37,7 +38,9 @@ async def scan(mid, catalog, progress):
                 if bvid in seen:
                     continue
                 seen.add(bvid)
-                if bvid in catalog or excluded(row):
+                row_typeid = row.get("typeid")
+                row_cat = resolve_category(row, typeid=row_typeid)
+                if bvid in catalog or excluded({**row, "category": row_cat}):
                     continue
                 if isinstance(row.get("play"), int) and row["play"] < 500000:
                     continue
@@ -46,7 +49,8 @@ async def scan(mid, catalog, progress):
                 try:
                     await asyncio.sleep(0.8)
                     item = await video.Video(bvid=bvid).get_info()
-                    if item["owner"]["mid"] != mid or excluded(item):
+                    category = resolve_category(item, fallback=row_cat, typeid=row_typeid)
+                    if item["owner"]["mid"] != mid or excluded({**item, "category": category}):
                         continue
                     views = item["stat"]["view"]
                     if views < 500000 or item["duration"] < 1200:
@@ -54,7 +58,7 @@ async def scan(mid, catalog, progress):
                     if followers is None:
                         followers = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}")["follower"]
                     catalog[bvid] = dict(bvid=bvid, title=item["title"], cover=item["pic"],
-                                         author=item["owner"]["name"], mid=mid, category=item["tname"],
+                                         author=item["owner"]["name"], mid=mid, category=category],
                                          followers=followers, duration=item["duration"], views=views,
                                          published=item["pubdate"], parts=item["videos"])
                     added += 1
