@@ -4,6 +4,7 @@ import re
 import sys
 import time
 import urllib.request
+from categories import resolve_category
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATH = ROOT / "data" / "videos.json"
@@ -39,7 +40,7 @@ CROSS_CATEGORY_PREVIEW = re.compile(
 
 
 def excluded(video):
-    category = video.get("category") or video.get("tname") or ""
+    category = resolve_category(video)
     title = video.get("title") or ""
     return bool(category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
                 or CROSS_CATEGORY_PREVIEW.search(title)
@@ -296,7 +297,7 @@ def main():
             parts = item.get("videos")
             if type(parts) is not int or parts < 1:
                 parts = videos.get(bvid, {}).get("parts")
-            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": item.get("tname", ""), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category":resolve_category(item, fallback=videos.get(bvid, {}).get("category", "")), "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             accepted += 1
         if source in sections:
             print(f"分区 {sections[source]} 候选 {len(data['list'])} 条，净增 {len(videos) - previous_size} 条")
