@@ -1,0 +1,94 @@
+"""Look up missing BVs in batches, then replay verified answers on fresh data."""
+import argparse
+import json
+import time
+import zlib
+from pathlib import Path
+
+from categories import category_index, lookup_category_by_search, resolve_category
+from collect import API, PATH, fetch
+
+
+def documents():
+    paths = [*sorted(PATH.parent.glob("history-*.json")), PATH.with_name("archive.json"), PATH]
+    return {p: json.loads(p.read_text(encoding="utf-8")) for p in paths if p.exists()}
+
+
+def apply(files):
+    docs = documents()
+    known = {}
+    for file in files:
+        known.update(json.loads(Path(file).read_text(encoding="utf-8")))
+    known.update(category_index(docs.values()))
+    remaining = set()
+    for path, doc in docs.items():
+        count = 0
+        for v in doc["videos"]:
+            b = v["bvid"]
+            if not resolve_category({"category": v.get("category")}):
+                if known.get(b):
+                    v["category"] = known[b]
+                    count += 1
+                else:
+                    remaining.add(b)
+        if count:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n",
+                           encoding="utf-8")
+            tmp.replace(path)
+        print(path.name, "补齐", count)
+    print("剩余未分类 BV", len(remaining))
+
+
+def query(shard, shards, limit, delay, output):
+    docs = documents()
+    known = category_index(docs.values())
+    known.update(json.loads(Path("scripts/manual-categories.json").read_text(encoding="utf-8")))
+    missing = {v["bvid"]: v for doc in docs.values() for v in doc["videos"]
+               if v["bvid"] not in known}
+    queue = sorted(b for b in missing if zlib.crc32(b.encode()) % shards == shard)
+    # Change the starting point between runs so unavailable BVs cannot block others.
+    if queue:
+        offset = int(time.time() // 7200) * 37 % len(queue)
+        queue = queue[offset:] + queue[:offset]
+    found = {}
+    output.write_text("{}")
+    failures = 0
+    for i, b in enumerate(queue[:limit or None], 1):
+        try:
+            item = fetch(API + "wbi/view?bvid=" + b)
+            if item.get("bvid") != b:
+                raise ValueError("BV mismatch")
+            cat = resolve_category(item)
+            if not cat:
+                time.sleep(delay)
+                cat = lookup_category_by_search(b)
+            if cat:
+                found[b] = cat
+            failures = 0
+        except Exception as exc:
+            print(b, str(exc)[:120], flush=True)
+            failures += 1
+            if failures >= 5 or any(k in str(exc) for k in ("412", "429", "-352")):
+                break
+        if i % 50 == 0:
+            output.write_text(json.dumps(found, ensure_ascii=False))
+            print(i, "已补齐", len(found), flush=True)
+        time.sleep(delay)
+    output.write_text(json.dumps(found, ensure_ascii=False))
+    print("待查", len(queue), "本批查到", len(found))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apply", nargs="*")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--limit", type=int, default=220)
+    parser.add_argument("--delay", type=float, default=1.0)
+    parser.add_argument("--output", type=Path, default=Path("answers.json"))
+    args = parser.parse_args()
+    if args.apply is not None:
+        apply(args.apply)
+    else:
+        query(args.shard, args.shards, args.limit, args.delay, args.output)

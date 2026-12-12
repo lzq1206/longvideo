@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from categories import category_index
 from collect import PATH, excluded
 
 snapshot = json.loads(PATH.read_text(encoding="utf-8"))
@@ -9,8 +10,12 @@ archive = json.loads(PATH.with_name("archive.json").read_text(encoding="utf-8"))
 videos = {}
 histories = [json.loads(path.read_text(encoding="utf-8"))
              for path in sorted(PATH.parent.glob("history-*.json"))]
-for group in (*histories, archive, snapshot):
+groups = (*histories, archive, snapshot)
+known = json.loads(Path("scripts/manual-categories.json").read_text(encoding="utf-8"))
+known.update(category_index(groups))
+for group in groups:
     for video in group["videos"]:
+        video["category"] = known.get(video["bvid"], "")
         if video["duration"] >= 1200 and video["views"] >= 500000 and not excluded(video):
             videos[video["bvid"]] = video
 

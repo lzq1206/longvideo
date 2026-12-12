@@ -37,12 +37,16 @@ def resolve_category(item, fallback="", typeid=None):
     if isinstance(item, dict):
         for key in ("category", "tname", "tname_v2", "typename"):
             val = item.get(key)
-            if isinstance(val, str) and val.strip():
+            if isinstance(val, str) and val.strip() not in ("", "未分类", "其他", "未知"):
                 return val.strip()
         for tid_key in ("tid", "typeid", "tid_v2"):
             tid = item.get(tid_key)
+            if isinstance(tid, str) and tid.isdecimal():
+                tid = int(tid)
             if isinstance(tid, int) and tid in TID_MAP:
                 return TID_MAP[tid]
+    if isinstance(typeid, str) and typeid.isdecimal():
+        typeid = int(typeid)
     if isinstance(typeid, int) and typeid in TID_MAP:
         return TID_MAP[typeid]
     if isinstance(fallback, str) and fallback.strip():
@@ -71,3 +75,14 @@ def lookup_category_by_search(bvid, timeout=15):
             if isinstance(tid, int) and tid in TID_MAP:
                 return TID_MAP[tid]
     return ""
+
+
+def category_index(groups):
+    """Prefer non-empty values even if a newer copy lost its category."""
+    index = {}
+    for group in groups:
+        for row in group["videos"]:
+            cat = resolve_category(row)
+            if cat and row.get("bvid"):
+                index[row["bvid"]] = cat
+    return index

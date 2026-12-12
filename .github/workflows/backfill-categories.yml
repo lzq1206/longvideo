@@ -1,5 +1,4 @@
 name: 补全历史视频分类
-
 on:
   schedule:
     - cron: '43 */2 * * *'
@@ -8,39 +7,62 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/backfill-categories.yml'
+      - 'scripts/manual-categories.json'
 
 permissions:
-  contents: write
-
+  contents: read
 concurrency:
   group: backfill-categories
   cancel-in-progress: false
 
 jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look up BV categories
+        env:
+          SHARD: ${{ matrix.shard }}
+          LIMIT: ${{ github.event_name == 'schedule' && '55' || '0' }}
+        run: |
+          python -u scripts/repair.py --shards 4 --shard "$SHARD" --limit "$LIMIT" --output "answers-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answers-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: answers-*.json
+          retention-days: 2
   backfill:
+    needs: lookup
+    if: always() && !cancelled()
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
+          ref: main
+      - uses: actions/download-artifact@v4
         with:
-          python-version: '3.12'
-      - name: Backfill a batch of empty categories
+          pattern: answers-*
+          merge-multiple: true
+      - name: Apply to latest data without overwriting ongoing imports
         run: |
-          python -u scripts/backfill_categories.py --limit 220 --delay 1.2
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/videos.json data/history-*.json
-          if git diff --cached --quiet; then
-            echo "No category changes to commit."
-            exit 0
-          fi
-          git commit -m "定时补全历史视频分类"
+          shopt -s nullglob
           for attempt in 1 2 3 4 5; do
             git fetch origin main
-            git rebase origin/main && git push origin HEAD:main && exit 0
-            git rebase --abort 2>/dev/null || true
+            git reset --hard FETCH_HEAD
+            python scripts/repair.py --apply scripts/manual-categories*.json answers-*.json
+            git add data/*.json
+            git diff --cached --quiet && exit 0
+            git commit -m "按 BV 号补全视频分区"
+            git push origin HEAD:main && exit 0
             sleep 5
           done
           exit 1
