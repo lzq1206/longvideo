@@ -1,0 +1,40 @@
+name: 每日优质UP主排行
+on:
+  schedule:
+    - cron: '35 16 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ranking.js'
+      - '.github/workflows/creators.yml'
+permissions:
+  contents: write
+concurrency:
+  group: creator-ranking
+  cancel-in-progress: false
+jobs:
+  rank:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 汇总已筛选片单
+        run: |
+          mkdir -p _site/data
+          python scripts/publish.py
+          node --test scripts/ranking.test.cjs
+          node ranking.js
+          cp _site/data/creators.json data/creators.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/creators.json
+          git diff --cached --quiet && exit 0
+          git commit -m "更新每日优质 UP 主排行"
+          for attempt in 1 2 3 4; do
+            git pull --rebase origin main
+            git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

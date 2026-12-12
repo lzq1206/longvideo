@@ -81,6 +81,7 @@
         <div class="sort-tabs" id="sort-tabs" role="tablist" aria-label="排序方式">
           <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
           <button type="button" role="tab" aria-selected="true" class="active" data-sort="score">综合推荐</button>
+          <button type="button" role="tab" aria-selected="false" data-sort="creators">优质UP主排行</button>
           <button type="button" role="tab" aria-selected="false" data-sort="published">最新发布</button>
           <button type="button" role="tab" aria-selected="false" data-sort="views">最多播放</button>
           <button type="button" role="tab" aria-selected="false" data-sort="duration">最长片长</button>
@@ -110,6 +111,16 @@
       </div>
 
       <div class="cat-bar" id="cat-bar" role="region" aria-label="分区筛选"></div>
+    </section>
+
+    <section id="board-note" hidden>
+      <div class="board-kicker"><span>每日更新 · 北京时间</span><span id="board-dates"></span></div>
+      <h1>优质UP主排行</h1>
+      <p>近 365 天入选至少 6 部作品的 UP 主，按全部入选作品的平均质量因子 × 数量因子排名。每人展示质量最高的 5 部作品。</p>
+      <details><summary>评分怎么算？</summary>
+        <p>统计截至昨日的 365 个完整自然日。按 UID 汇总片单，重复 BV 号只计一次。沿用综合推荐的单部质量因子，移除时间衰减，保留分 P、题材、UP 主稀缺度、播放量及粉丝数的影响。</p>
+        <p>数量因子从 6 部的 1.00 起算，每多 3 部，剩余加成空间减半。9 部为 1.10，12 部为 1.15，上限为 1.20。排名使用未四舍五入的分数。</p>
+      </details>
     </section>
 
     <div class="result-bar" id="result-bar">
@@ -178,6 +189,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="ranking.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

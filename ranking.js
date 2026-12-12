@@ -1,0 +1,131 @@
+'use strict';
+
+const excludedCategories = new Set([
+  'AI音乐', '音乐粉丝饭拍', '电台', 'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
+  '演奏', '电音', '翻唱', '职业职场', '说唱', '课程教育', '音乐', '音乐教学',
+  '音乐现场', '音乐综合'
+]);
+
+const excludedTitle = new RegExp(
+  '四六级|考研政治|考研英语|考研数学|肖[四八].{0,12}(?:讲解|带背|分析题|精讲)|' +
+  '(?:高考|中考|雅思|托福|公务员|事业编|法考|教资).{0,12}(?:备考|课程|真题|刷题|考点|词汇)|' +
+  '公开课|网课|自习室|陪你学习|study\\s*with\\s*me|(?:全套|零基础|从零开始).{0,12}(?:课程|教学|教程)|' +
+  '歌单|纯音乐|背景音乐|助眠音乐|音乐合辑|音乐制作人.{0,20}回顾|歌剧老师.{0,12}锐评|' +
+  '(?:演唱会|音乐节|音乐会).{0,12}(?:全场|完整版|实录)|(?:首首动听|无损音乐)|' +
+  '游戏攻略|通关攻略|通关流程|全结局全剧情流程|(?:通关|收集|玩法|关卡|养成|配队|新手|开荒|保姆级).{0,8}(?:攻略|指南|教学)|' +
+  '(?:攻略|指南).{0,8}(?:配队|开荒|通关|养成)|全(?:流程|收集|成就|结局).{0,10}(?:攻略|教程)|阵容搭配|技能加点',
+  'i'
+);
+
+const gameCategory = new RegExp("游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", 'i');
+const gamePreview = new RegExp("前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播|showcase|trailer|preview", 'i');
+const crossCategoryPreview = new RegExp("(?:游戏|新游|手游|网游|版本|DLC).{0,16}(?:前瞻|预告|实机演示|发布会|爆料)|前瞻特别节目|游戏直面会|实机玩法初窥|实机演示|新游试玩", 'i');
+
+function isGamePreview(v) {
+  return crossCategoryPreview.test(v.title) ||
+    (gameCategory.test(v.category) && gamePreview.test(v.title));
+}
+
+function topic(v) {
+  return v.category || '其他';
+}
+
+// The bonus halves after halfLife additional entries and approaches zero.
+function rarityWeight(count, bonus, halfLife) {
+  return 1 + bonus / (1 + (count - 1) / halfLife);
+}
+
+function creatorKey(v) {
+  return v.mid > 0 ? String(v.mid) : 'name:' + v.author;
+}
+
+// Use the whole catalog so searching or filtering cannot inflate a score.
+function assignWeights(catalog) {
+  const topics = new Map();
+  const creators = new Map();
+  for (const v of catalog) {
+    const key = topic(v);
+    const creator = creatorKey(v);
+    topics.set(key, (topics.get(key) || 0) + 1);
+    creators.set(creator, (creators.get(creator) || 0) + 1);
+  }
+  for (const v of catalog) {
+    const key = topic(v);
+    v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
+    v.creatorCount = creators.get(creatorKey(v));
+    v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
+    v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
+  }
+}
+
+const quality = v =>
+  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight *
+  (1 + Math.log1p(v.views / 500000)) *
+  (1 + Math.log1p(v.followers / 100000));
+
+function eligibleVideos(data) {
+  return (Array.isArray(data.videos) ? data.videos : []).filter(
+    v =>
+      !excludedCategories.has(v.category) &&
+      !excludedTitle.test(v.title) &&
+      !isGamePreview(v) &&
+      v.duration >= 1200 &&
+      v.views >= 500000 &&
+      Number.isFinite(v.followers) &&
+      v.followers >= 0 &&
+      Number.isFinite(v.published) &&
+      v.published > 0 &&
+      /^BV[0-9A-Za-z]+$/.test(v.bvid) &&
+      typeof v.title === 'string' &&
+      typeof v.author === 'string'
+  );
+}
+
+// Count only additional works beyond the six required for admission.
+// Every three more uploads halve the remaining distance to the 20% cap.
+function quantityFactor(n) {
+  return 1 + 0.2 * (1 - 2 ** (-(n - 6) / 3));
+}
+
+function dailyRanking(data, now = Date.now()) {
+  const day = 86400;
+  const end = Math.floor((now / 1000 + 28800) / day) * day - 28800;
+  const start = end - 365 * day;
+  const catalog = [...new Map(eligibleVideos(data).map(v => [v.bvid, v])).values()];
+  assignWeights(catalog);
+  const groups = new Map();
+  for (const v of catalog) {
+    if (v.published < start || v.published >= end || !(v.mid > 0)) continue;
+    const id = creatorKey(v);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(v);
+  }
+  const rows = [];
+  for (const [mid, works] of groups) {
+    const count = works.length;
+    if (count < 6) continue;
+    const author = works.reduce((a,b) => a.published > b.published ? a : b).author;
+    const rated = works.map(v => ({ v, value: quality(v) }));
+    const mean = rated.reduce((sum, item) => sum + item.value, 0) / count;
+    const factor = quantityFactor(count);
+    rated.sort((a,b) => b.value - a.value || a.v.bvid.localeCompare(b.v.bvid));
+    const top = rated.slice(0, 5).map(({v, value}) => ({
+      bvid: v.bvid, title: v.title, category: v.category, duration: v.duration,
+      partCount: v.partCount, cover: v.cover, views: v.views, value
+    }));
+    rows.push({mid, author, count, mean, factor, score: mean * factor, top});
+  }
+  rows.sort((a,b) => b.score - a.score || b.mean - a.mean || Number(a.mid) - Number(b.mid));
+  rows.forEach((row, i) => { row.rank = i + 1; });
+  return {start, end, rows};
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = {dailyRanking, quality, quantityFactor};
+  if (require.main === module) {
+    const fs = require('node:fs');
+    const ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));
+    fs.writeFileSync('_site/data/creators.json', JSON.stringify(ranking));
+    console.log('入榜 UP 主', ranking.rows.length);
+  }
+}

@@ -1,0 +1,35 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {dailyRanking, quantityFactor, quality} = require('../ranking.js');
+const now = Date.parse('2026-12-12T00:35:00+08:00');
+const end = Date.parse('2026-12-12T00:00:00+08:00') / 1000;
+const start = end - 365 * 86400;
+const works = (mid, n) => Array.from({length:n}, (_,i) => ({
+  bvid:'BV' + mid + 'v' + i, title:'作品' + i, author:'同名', mid, duration:1200 + i * 100,
+  published:start + i, category:'出行', views:500000, followers:100000, parts:1
+}));
+
+test('Shanghai date bounds, UID, BV deduplication and six-video minimum', () => {
+  const videos = [...works(1,6), ...works(2,5)];
+  videos.push({...videos[0]}, {...videos[0], bvid:'BVoutside', published:start-1},
+    {...videos[0], bvid:'BVtoday', published:end}, {...videos[0], bvid:'BVshort', duration:1199});
+  const data = dailyRanking({videos}, now);
+  assert.equal(data.start, start);
+  assert.equal(data.end, end);
+  assert.deepEqual(data.rows.map(r=>[r.mid,r.count]), [['1',6]]);
+});
+test('mean uses every upload, top five use quality without age decay', () => {
+  const videos = works(1, 7);
+  videos[0].duration = 3600;
+  videos[6].published = end-1;
+  videos[6].parts = 2;
+  const row = dailyRanking({videos}, now).rows[0];
+  assert.equal(row.mean, videos.reduce((s,v)=>s+quality(v),0)/7);
+  assert.deepEqual(row.top.map(v=>v.title), ['作品0','作品5','作品4','作品3','作品2']);
+  assert.equal(row.score, row.mean * quantityFactor(7));
+  assert.equal(quality(videos[0]), quality({...videos[0],published:end-1}));
+});
+test('rapidly diminishing bonus', () => {
+  assert.deepEqual([6,9,12].map(quantityFactor), [1,1.1,1.15]);
+  assert.ok(quantityFactor(60) < 1.2 && quantityFactor(60) > 1.19);
+});

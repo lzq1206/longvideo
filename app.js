@@ -2,23 +2,6 @@
 
 const DATA_URL = './data/videos.json';
 
-const excludedCategories = new Set([
-  'AI音乐', '音乐粉丝饭拍', '电台', 'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
-  '演奏', '电音', '翻唱', '职业职场', '说唱', '课程教育', '音乐', '音乐教学',
-  '音乐现场', '音乐综合'
-]);
-
-const excludedTitle = new RegExp(
-  '四六级|考研政治|考研英语|考研数学|肖[四八].{0,12}(?:讲解|带背|分析题|精讲)|' +
-  '(?:高考|中考|雅思|托福|公务员|事业编|法考|教资).{0,12}(?:备考|课程|真题|刷题|考点|词汇)|' +
-  '公开课|网课|自习室|陪你学习|study\\s*with\\s*me|(?:全套|零基础|从零开始).{0,12}(?:课程|教学|教程)|' +
-  '歌单|纯音乐|背景音乐|助眠音乐|音乐合辑|音乐制作人.{0,20}回顾|歌剧老师.{0,12}锐评|' +
-  '(?:演唱会|音乐节|音乐会).{0,12}(?:全场|完整版|实录)|(?:首首动听|无损音乐)|' +
-  '游戏攻略|通关攻略|通关流程|全结局全剧情流程|(?:通关|收集|玩法|关卡|养成|配队|新手|开荒|保姆级).{0,8}(?:攻略|指南|教学)|' +
-  '(?:攻略|指南).{0,8}(?:配队|开荒|通关|养成)|全(?:流程|收集|成就|结局).{0,10}(?:攻略|教程)|阵容搭配|技能加点',
-  'i'
-);
-
 const els = {
   grid: document.querySelector('#grid'),
   status: document.querySelector('#status'),
@@ -134,51 +117,7 @@ const dur = n =>
     .filter((_, i) => i || n >= 3600)
     .join(':');
 
-const gameCategory = new RegExp("游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", 'i');
-const gamePreview = new RegExp("前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播|showcase|trailer|preview", 'i');
-const crossCategoryPreview = new RegExp("(?:游戏|新游|手游|网游|版本|DLC).{0,16}(?:前瞻|预告|实机演示|发布会|爆料)|前瞻特别节目|游戏直面会|实机玩法初窥|实机演示|新游试玩", 'i');
-
-function isGamePreview(v) {
-  return crossCategoryPreview.test(v.title) ||
-    (gameCategory.test(v.category) && gamePreview.test(v.title));
-}
-
-function topic(v) {
-  return v.category || '其他';
-}
-
-// The bonus halves after halfLife additional entries and approaches zero.
-function rarityWeight(count, bonus, halfLife) {
-  return 1 + bonus / (1 + (count - 1) / halfLife);
-}
-
-function creatorKey(v) {
-  return v.mid > 0 ? String(v.mid) : 'name:' + v.author;
-}
-
-// Use the whole catalog so searching or filtering cannot inflate a score.
-function assignWeights(catalog) {
-  const topics = new Map();
-  const creators = new Map();
-  for (const v of catalog) {
-    const key = topic(v);
-    const creator = creatorKey(v);
-    topics.set(key, (topics.get(key) || 0) + 1);
-    creators.set(creator, (creators.get(creator) || 0) + 1);
-  }
-  for (const v of catalog) {
-    const key = topic(v);
-    v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
-    v.creatorCount = creators.get(creatorKey(v));
-    v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
-    v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
-  }
-}
-
-const score = v =>
-  (v.duration / (v.partCount || 1) / 1200) * v.topicWeight * v.creatorWeight *
-  (1 + Math.log1p(v.views / 500000)) *
-  (1 + Math.log1p(v.followers / 100000)) *
+const score = v => quality(v) *
   (0.1 + 0.9 / (1 + Math.max(0, (Date.now() / 1000 - v.published) / DAY_SEC) / 30));
 
 const chinaDayStart = value => Date.parse(value + 'T00:00:00+08:00') / 1000;
@@ -300,7 +239,7 @@ function createCoverElement(v) {
     img.remove();
     const fb = document.createElement('div');
     fb.className = 'cover-fallback';
-    fb.innerHTML = `<span>${v.category || 'LONGFORM'}</span><span>${v.bvid}</span>`;
+    fb.append(boardElement('span', '', v.category || 'LONGFORM'), boardElement('span', '', v.bvid));
     cover.prepend(fb);
   };
 
@@ -451,6 +390,92 @@ function observeCard(card) {
   }
 }
 
+let board = null;
+let loadingBoard = false;
+const boardNote = document.querySelector('#board-note');
+
+function showBoardControls(enabled) {
+  document.body.classList.toggle('ranking', enabled);
+  boardNote.hidden = !enabled;
+  els.grid.setAttribute('aria-label', enabled ? '优质UP主排行' : '长视频瀑布流');
+  els.search.placeholder = enabled ? '搜索UP主、代表作…' : '搜索片名、UP主、分区…';
+}
+
+function renderBoard() {
+  els.clearFilters.hidden = !query;
+  els.grid.replaceChildren();
+  renderedCount = 0;
+  currentFiltered = [];
+  if (!board) {
+    els.count.textContent = '正在读取今日榜单…';
+    els.status.textContent = '';
+    updateStreamFooter();
+    if (loadingBoard) return;
+    loadingBoard = true;
+    fetchJsonWithTimeout('./data/creators.json', 5000, 'rows')
+      .then(data => {
+        if (!Array.isArray(data.rows)) throw new Error('Invalid ranking');
+        board = data;
+      })
+      .catch(() => {
+        if (videos.length) board = dailyRanking({ videos });
+      })
+      .finally(() => {
+        loadingBoard = false;
+        if (sort !== 'creators') return;
+        if (board) renderBoard();
+        else els.count.textContent = '榜单暂不可用，请稍后刷新。';
+      });
+    return;
+  }
+  const day = ts => new Date((ts + 28800) * 1000).toISOString().slice(0, 10).replaceAll('-', '.');
+  document.querySelector('#board-dates').textContent = day(board.start) + ' — ' + day(board.end - 1);
+  currentFiltered = board.rows.filter(row => !query || row.author.toLowerCase().includes(query)
+    || row.top.some(v => (v.title + ' ' + v.category).toLowerCase().includes(query)));
+  els.count.textContent = query ? '匹配 ' + currentFiltered.length + ' 位 UP 主 · 保留原排名'
+    : '近一年共 ' + board.rows.length + ' 位 UP 主上榜';
+  els.status.textContent = currentFiltered.length ? '' : '没有符合条件的 UP 主。';
+  appendNextBatch();
+}
+
+function boardElement(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function createCreator(row) {
+  const block = boardElement('article', 'creator');
+  const head = boardElement('header', 'creator-head');
+  const name = boardElement('a', 'creator-name', row.author);
+  name.href = 'https://space.bilibili.com/' + encodeURIComponent(row.mid);
+  name.target = '_blank';
+  name.rel = 'noopener noreferrer';
+  const info = boardElement('div', 'creator-info');
+  info.append(name, boardElement('div', 'creator-calc',
+    row.count + ' 部入选 · 均值 ' + row.mean.toFixed(2) + ' × 数量因子 ' + row.factor.toFixed(3)));
+  const points = boardElement('div', 'creator-points', row.score.toFixed(2));
+  points.prepend(boardElement('span', '', '综合评分'));
+  head.append(boardElement('span', 'creator-rank', String(row.rank).padStart(2, '0')), info, points);
+  const works = boardElement('div', 'creator-works');
+  works.setAttribute('aria-label', row.author + ' 质量因子前五');
+  for (const v of row.top) {
+    const link = boardElement('a', 'creator-work');
+    link.href = 'https://www.bilibili.com/video/' + encodeURIComponent(v.bvid) + '/';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = v.title;
+    const desc = boardElement('div', 'work-desc');
+    desc.append(boardElement('div', 'work-title', v.title),
+      boardElement('div', 'work-stats', '质量 ' + v.value.toFixed(2) + ' · ' + fmt(v.views) + '播放'));
+    link.append(createCoverElement(v), desc);
+    works.append(link);
+  }
+  block.append(head, works);
+  return block;
+}
+
 function updateStreamFooter() {
   if (!currentFiltered.length) {
     els.streamMsg.textContent = '';
@@ -461,7 +486,7 @@ function updateStreamFooter() {
     els.streamMsg.textContent = `下滑自动加载更多 (${renderedCount} / ${currentFiltered.length})`;
     els.backTop.hidden = true;
   } else {
-    els.streamMsg.textContent = `— 已呈现全部 ${currentFiltered.length} 部长视频 —`;
+    els.streamMsg.textContent = `— 已呈现全部 ${currentFiltered.length} ${sort === "creators" ? "位 UP 主" : "部长视频"} —`;
     els.backTop.hidden = currentFiltered.length <= 6;
   }
 }
@@ -475,6 +500,10 @@ function appendNextBatch() {
   const frag = document.createDocumentFragment();
   slice.forEach((v, idx) => {
     const globalIdx = renderedCount + idx;
+    if (sort === 'creators') {
+      frag.append(createCreator(v));
+      return;
+    }
     const card = createCardElement(v, globalIdx, idx);
     frag.append(card);
     observeCard(card);
@@ -485,6 +514,10 @@ function appendNextBatch() {
 }
 
 function render() {
+  const ranking = sort === 'creators';
+  showBoardControls(ranking);
+  els.searchClear.hidden = !query;
+  if (ranking) return renderBoard();
   const [start, end] = publicationBounds();
   const hasFilters = Boolean(query) || activeCategory !== 'all' || els.dateRange.value !== 'all';
   els.clearFilters.hidden = !hasFilters;
@@ -554,21 +587,7 @@ function setupInfiniteScroll() {
 }
 
 function hydrateData(data) {
-  videos = (Array.isArray(data.videos) ? data.videos : []).filter(
-    v =>
-      !excludedCategories.has(v.category) &&
-      !excludedTitle.test(v.title) &&
-      !isGamePreview(v) &&
-      v.duration >= 1200 &&
-      v.views >= 500000 &&
-      Number.isFinite(v.followers) &&
-      v.followers >= 0 &&
-      Number.isFinite(v.published) &&
-      v.published > 0 &&
-      /^BV[0-9A-Za-z]+$/.test(v.bvid) &&
-      typeof v.title === 'string' &&
-      typeof v.author === 'string'
-  );
+  videos = eligibleVideos(data);
   assignWeights(videos);
   els.countPill.textContent = `${videos.length} 部收录`;
   els.updated.textContent = data.updated
@@ -613,6 +632,7 @@ els.sortTabs.querySelectorAll('button').forEach(btn => {
     btn.classList.add('active');
     btn.setAttribute('aria-selected', 'true');
     sort = btn.dataset.sort;
+    btn.scrollIntoView({block: 'nearest', inline: 'nearest'});
     updateTabIndicator();
     render();
   });
@@ -648,6 +668,7 @@ els.dateReset.addEventListener('click', () => {
 els.clearFilters.addEventListener('click', () => {
   query = '';
   els.search.value = '';
+  if (sort === 'creators') return render();
   activeCategory = 'all';
   els.dateRange.value = 'all';
   els.dateFrom.value = '';
@@ -660,6 +681,7 @@ els.clearFilters.addEventListener('click', () => {
 els.brandReset.addEventListener('click', e => {
   e.preventDefault();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (sort === 'creators') els.sortTabs.querySelector('[data-sort="score"]').click();
   els.clearFilters.click();
 });
 
@@ -730,7 +752,7 @@ if (document.fonts && document.fonts.ready) {
   document.fonts.ready.then(updateTabIndicator);
 }
 
-function fetchJsonWithTimeout(url, timeoutMs = 5000) {
+function fetchJsonWithTimeout(url, timeoutMs = 5000, field = 'videos') {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const opts = { cache: 'no-cache' };
@@ -741,7 +763,7 @@ function fetchJsonWithTimeout(url, timeoutMs = 5000) {
       return r.json();
     })
     .then(data => {
-      if (!data || !Array.isArray(data.videos)) throw new Error('Invalid payload');
+      if (!data || !Array.isArray(data[field])) throw new Error('Invalid payload');
       return data;
     })
     .finally(() => {
