@@ -103,7 +103,7 @@ test('duration cap precedes part division and collection penalty applies only on
   v[7].title = '独立访谈完整版';
   dailyRanking({videos:v},now);
   for (const i of [1,5,7]) assert.equal(quality(v[i]),quality(v[0]));
-  assert.equal(quality(v[2]),quality(v[0])/2);
+  assert.ok(Math.abs(quality(v[2]) - quality(v[0]) / Math.SQRT2) < 1e-12);
   for (const i of [3,4,6]) assert.ok(Math.abs(quality(v[i])/quality(v[0]) - 0.12)<1e-10);
   assert.equal(durationFactor(36000),durationFactor(10800));
 });
@@ -123,22 +123,41 @@ test('exclude 一口气 binge variants and multi-work recap/speedrun compilation
     '漫威最夯神剧！复联5前必补！万字《洛基》全两季！',
     '【热门抢先版】终于自由了！都等着吧',
     '【木鱼微剧场】《红楼梦》（全集）',
+    '【直播回放】性感理发师在线直播整活首秀',
+    '【整蛊专家】 4K独家修复 全网最清晰版本 国语中字 刘德华 周星驰',
+    '73分钟看完柯南所有剧情！史上最全时间线整理！',
+    '《 地府最强销冠》关于我在地府混的风生水起这件事儿【超长电影版】',
+    '复联暴雨末日1-16爽看版（坐好小板凳看电影啦！）',
+    '2026年H萌拜年纪 属于你我的二次元春晚',
+    '「看原神迎财神」2026原神同人新春会',
+    '杰伦没流量？加拿大小哥忍不了！一口气喊66,666次周杰伦',
   ];
   const kept = [
     '一口气爬上五千米雪山',
     '一口气了解伊朗经济',
     '万字细嗦《信号》第二季第一期',
     '万字拆解《GTA》全系列【第一期】',
+    '全网最细！40分钟速通Codex！【GenJi深度教程】',
   ];
   const base = {author:'UP', mid:1, duration:2400, published:end-3600, category:'影视杂谈', views:600000, followers:100000, parts:1};
   const videos = [
     ...blocked.map((title, i) => ({...base, bvid: 'BVtest' + i, title})),
+    {...base, bvid: 'BVlive', title: '普通标题', category: '直播回放'},
     {...base, bvid: 'BVpad1', title: '普通短剧', parts: 2, duration: 8254, p1_duration: 810},
     {...base, bvid: 'BVpad2', title: '普通短剧二', parts: 2, duration: 8254, padded_part: true},
     ...kept.map((title, i) => ({...base, bvid: 'BVkeep' + i, title})),
   ];
   const result = eligibleVideos({videos}).map(v => v.title);
   assert.deepEqual(result, kept);
+});
+
+test('small-creator breakout outranks big-creator mediocre upload and rarity weights stay bounded', () => {
+  const v = works(1, 6);
+  const bigMediocre = {...v[0], bvid: 'BVbig', mid: 10, followers: 10000000, views: 500000, duration: 2400, category: '出行'};
+  const smallHit = {...v[0], bvid: 'BVsmall', mid: 11, followers: 100000, views: 5000000, duration: 2400, category: '出行'};
+  dailyRanking({videos: [...v, bigMediocre, smallHit]}, now);
+  assert.ok(smallHit.topicWeight <= 1.5 && smallHit.creatorWeight <= 1.3);
+  assert.ok(quality(smallHit) > quality(bigMediocre) * 1.8);
 });
 
 test('timeFactor is separated from quality and boosts newly updated videos', () => {

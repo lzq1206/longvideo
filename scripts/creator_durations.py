@@ -117,7 +117,8 @@ async def main(shard, shards):
         out.write_text(json.dumps(dict(start=board['start'], end=board['end'], results=results), ensure_ascii=False))
     save()
     previous = json.loads(Path('data/creators.json').read_text())
-    done = {r['mid'] for r in previous['rows'] if r.get('uploads') and r.get('allMean') is not None} if previous['end'] == board['end'] else set()
+    same_formula = previous.get('end') == board['end'] and previous.get('formulaVersion') == board.get('formulaVersion')
+    done = {r['mid'] for r in previous['rows'] if r.get('uploads') and r.get('allMean') is not None} if same_formula else set()
     pending = [r for r in board['rows'] if r['mid'] not in done][shard::shards]
     for attempt in range(2):
         failed = []

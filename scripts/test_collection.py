@@ -171,9 +171,18 @@ class CompilationFilter(unittest.TestCase):
             "48集全",
             "【热门抢先版】终于自由了！都等着吧",
             "【木鱼微剧场】《红楼梦》（全集）",
+            "【直播回放】性感理发师在线直播整活首秀",
+            "【整蛊专家】 4K独家修复 全网最清晰版本 国语中字 刘德华 周星驰",
+            "73分钟看完柯南所有剧情！史上最全时间线整理！",
+            "《 地府最强销冠》关于我在地府混的风生水起这件事儿【超长电影版】",
+            "复联暴雨末日1-16爽看版（坐好小板凳看电影啦！）",
+            "2026年H萌拜年纪 属于你我的二次元春晚",
+            "「看原神迎财神」2026原神同人新春会",
+            "杰伦没流量？加拿大小哥忍不了！一口气喊66,666次周杰伦",
         ]:
             with self.subTest(title=title):
                 self.assertTrue(collect.excluded({"title": title}))
+        self.assertTrue(collect.excluded({"category": "直播回放", "title": "普通标题"}))
 
     def test_padded_multipart_videos(self):
         # P1 < 20 min with huge filler P2
@@ -200,6 +209,7 @@ class CompilationFilter(unittest.TestCase):
             "一口气了解伊朗经济",
             "万字细嗦《信号》第二季第一期",
             "万字拆解GTA全系列【第一期】",
+            "全网最细！40分钟速通Codex！【GenJi深度教程】",
             "细读经典：代价是你的全部人性",
             "火柴人VS动画师 第十一集",
         ]:

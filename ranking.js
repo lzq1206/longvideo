@@ -3,7 +3,7 @@
 const excludedCategories = new Set([
   'AI音乐', '音乐粉丝饭拍', '电台', 'MV', 'VOCALOID·UTAU', '乐评盘点', '原创音乐', '教育', '校园学习', '游戏攻略',
   '演奏', '电音', '翻唱', '职业职场', '说唱', '课程教育', '音乐', '音乐教学',
-  '音乐现场', '音乐综合'
+  '音乐现场', '音乐综合', '直播回放'
 ]);
 
 const excludedTitle = new RegExp(
@@ -12,6 +12,8 @@ const excludedTitle = new RegExp(
   '公开课|网课|自习室|陪你学习|study\\s*with\\s*me|(?:全套|零基础|从零开始).{0,12}(?:课程|教学|教程)|' +
   '歌单|纯音乐|背景音乐|助眠音乐|音乐合辑|音乐制作人.{0,20}回顾|歌剧老师.{0,12}锐评|' +
   '(?:演唱会|音乐节|音乐会).{0,12}(?:全场|完整版|实录)|(?:首首动听|无损音乐)|' +
+  '直播回放|直播录像|首播回放|全场回放|' +
+  '(?:4K|蓝光|高清|原盘).{0,10}(?:独家)?修复.{0,20}(?:国语|粤语|中字|完整版|未删减)|' +
   '游戏攻略|通关攻略|通关流程|全结局全剧情流程|(?:通关|收集|玩法|关卡|养成|配队|新手|开荒|保姆级).{0,8}(?:攻略|指南|教学)|' +
   '(?:攻略|指南).{0,8}(?:配队|开荒|通关|养成)|全(?:流程|收集|成就|结局).{0,10}(?:攻略|教程)|阵容搭配|技能加点',
   'i'
@@ -19,7 +21,9 @@ const excludedTitle = new RegExp(
 
 const compilationTitle = new RegExp(
   '合集|合辑|合刊|合订本|总集篇|大合集|精编版|整合版|全集|抢先版|抢先看|' +
+  '超长电影版|超长合集|超长纯享|爽看版|拜年纪|拜年祭|新春会|贺年纪|一口气喊|' +
   '一口气.{0,28}(?:看|追|读|刷|听|讲|说|盘|补|聊|撸|背完|回顾|速通|纯享|完整|连播|小时|分钟|细嗦)|' +
+  '(?:[0-9一二三四五六七八九十百]+)\\s*(?:分钟|小时|h).{0,6}(?:看完|讲完|刷完|补完|读完)|' +
   '(?:一|1)次(?:性)?(?:看|刷|读|听|追)(?:完|爽|过瘾|个够|懂)|' +
   '(?:一集|一期|一条视频)(?:看|讲|聊|补|追|刷)完|' +
   '无缝(?:衔接|连接)|' +
@@ -73,6 +77,8 @@ function collectionFactor(v) {
   return episodes.test(title) || marathon.test(title) ? 0.12 : 1;
 }
 
+const FORMULA_VERSION = 2;
+
 // Use the whole catalog so searching or filtering cannot inflate a score.
 function assignWeights(catalog) {
   const topics = new Map();
@@ -85,20 +91,22 @@ function assignWeights(catalog) {
   }
   for (const v of catalog) {
     const key = topic(v);
-    v.topicWeight = rarityWeight(topics.get(key), 2.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
+    v.topicWeight = rarityWeight(topics.get(key), 0.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
     v.celebrityFactor = celebrityFactor(v);
     v.collectionFactor = collectionFactor(v);
     v.creatorCount = creators.get(creatorKey(v));
-    v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
+    v.creatorWeight = rarityWeight(v.creatorCount, 0.3, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
   }
   return {topics, creators};
 }
 
 const quality = v =>
-  (Math.min(v.duration, maxScoredSeconds) / (v.partCount || 1) / 1200) * v.collectionFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
+  Math.sqrt(Math.min(v.duration, maxScoredSeconds) / (v.partCount || 1) / 1200) *
+  v.collectionFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
   (1 + Math.log1p(v.views / 500000)) *
-  (1 + Math.log1p(v.followers / 100000));
+  (1 + 0.25 * Math.log1p(v.followers / 100000)) *
+  (1 + 0.25 * Math.log1p(v.views / Math.max(v.followers, 100000)));
 
 // Time index is decoupled from intrinsic quality and boosts newly updated videos.
 function timeFactor(v, now = Date.now()) {
@@ -171,7 +179,7 @@ function dailyRanking(data, now = Date.now()) {
   }
   rows.sort((a,b) => b.score - a.score || b.mean - a.mean || Number(a.mid) - Number(b.mid));
   rows.forEach((row, i) => { row.rank = i + 1; });
-  const board = {start, end, rows};
+  const board = {start, end, formulaVersion: FORMULA_VERSION, rows};
   Object.defineProperty(board, '_context', {value: {topics, creators, byBvid, followersByMid}});
   return board;
 }
@@ -185,9 +193,9 @@ function uploadQuality(upload, row, ctx) {
   if (ctx?.byBvid.has(upload.bvid)) return quality(ctx.byBvid.get(upload.bvid));
   const key = topic(upload);
   const topicCount = ctx?.topics.get(key) || 0;
-  const topicWeight = (topicCount > 0 ? rarityWeight(topicCount, 2.5, 12) : 1) * (gameCategory.test(key) ? 0.12 : 1);
+  const topicWeight = (topicCount > 0 ? rarityWeight(topicCount, 0.5, 12) : 1) * (gameCategory.test(key) ? 0.12 : 1);
   const creatorCount = ctx?.creators.get(row.mid) || row.count;
-  const creatorWeight = rarityWeight(creatorCount, 1.5, 4);
+  const creatorWeight = rarityWeight(creatorCount, 0.3, 4);
   const title = typeof upload.title === 'string' ? upload.title : '';
   const category = upload.category || '';
   return quality({
@@ -251,7 +259,7 @@ if (typeof module !== 'undefined') {
     if (inputs[0] !== '--candidates') {
       const batches = inputs.map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
       const previous = JSON.parse(fs.readFileSync('data/creators.json', 'utf8'));
-      if (previous.end === ranking.end) {
+      if (previous.end === ranking.end && previous.formulaVersion === FORMULA_VERSION) {
         const results = {};
         for (const {mid, uploads, seconds, shorts, unavailable = 0, allMean} of previous.rows) {
           if (uploads && Number.isFinite(allMean) && allMean > 0) {
