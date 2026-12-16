@@ -360,6 +360,10 @@ function createCardElement(v, globalIdx, batchIdx) {
   scoreRow.title = `综合推荐 ${sVal.toFixed(2)} = 质量指数 ${qVal.toFixed(2)} × 时间指数 ${tVal.toFixed(2)} · ${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · UP 主收录 ${v.creatorCount} 条 ×${v.creatorWeight.toFixed(2)} · ${v.celebrityFactor < 1 ? `明星内容 ×${v.celebrityFactor.toFixed(2)} · ` : ''}${partInfo}`;
   if (v.duration > maxScoredSeconds) scoreRow.title += ' · 总时长按 3 小时计分';
   if (v.collectionFactor < 1) scoreRow.title += ' · 疑似合集 ×0.12';
+  if (v.varietyFactor < 1) {
+    const divisor = Math.round(1 / v.varietyFactor);
+    scoreRow.title += v.staff > 1 ? ` · 多人综艺(${v.staff}人) ÷${divisor}` : ` · 编号/多人综艺 ÷${divisor}`;
+  }
   foot.append(scoreRow);
 
   bodyWrap.append(title, meta, foot);

@@ -77,7 +77,26 @@ function collectionFactor(v) {
   return episodes.test(title) || marathon.test(title) ? 0.12 : 1;
 }
 
-const FORMULA_VERSION = 2;
+const varietyCategories = new Set(['综艺', '搞笑', '日常', '娱乐杂谈', '娱乐粉丝创作', '明星综合', '美食测评']);
+const varietyTitle = /羊村|小羊村|羊庄|马家屯|下一个是谁|出发吧少年|谋\s*权\s*篡\s*位|小潮team|团综|综艺|真人秀|捉迷藏|躲猫猫|狼人杀|密室逃脱|大逃脱|谁是卧底|全员|挑战赛|运动会|嘉年华|团建|联欢会|城市大富翁|无间广场|贱谍过家家|躲狗狗|回村的诱惑|惊天动地/i;
+const numberedVariety = /[（(]\s*[0-9一二三四五六七八九十①②③④⑤⑥⑦⑧⑨⑩]+\s*[)）]|第[一二三四五六七八九十\d]+季\s*[（(【\[]?\s*\d{1,2}|[》】\]]\s*0?\d{1,2}(?:\s|$|[：:！!？?])|【[^】]{1,12}\s+0?\d{1,2}】/;
+
+function isVariety(v) {
+  const cat = topic(v);
+  if (cat === '综艺') return true;
+  if (varietyTitle.test(v.title || '')) return true;
+  return varietyCategories.has(cat) && numberedVariety.test(v.title || '');
+}
+
+// Divide multi-person variety show quality by participating staff count (or 4 when staff is unlisted).
+function varietyFactor(v) {
+  const staff = Number.isSafeInteger(v.staff) && v.staff > 1 ? v.staff : 0;
+  if (isVariety(v)) return 1 / (staff > 1 ? staff : 4);
+  if (staff > 1 && varietyCategories.has(topic(v))) return 1 / staff;
+  return 1;
+}
+
+const FORMULA_VERSION = 3;
 
 // Use the whole catalog so searching or filtering cannot inflate a score.
 function assignWeights(catalog) {
@@ -94,6 +113,7 @@ function assignWeights(catalog) {
     v.topicWeight = rarityWeight(topics.get(key), 0.5, 12) * (gameCategory.test(key) ? 0.12 : 1);
     v.celebrityFactor = celebrityFactor(v);
     v.collectionFactor = collectionFactor(v);
+    v.varietyFactor = varietyFactor(v);
     v.creatorCount = creators.get(creatorKey(v));
     v.creatorWeight = rarityWeight(v.creatorCount, 0.3, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
@@ -103,7 +123,7 @@ function assignWeights(catalog) {
 
 const quality = v =>
   Math.sqrt(Math.min(v.duration, maxScoredSeconds) / (v.partCount || 1) / 1200) *
-  v.collectionFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
+  v.collectionFactor * v.varietyFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + 0.25 * Math.log1p(v.followers / 100000)) *
   (1 + 0.25 * Math.log1p(v.views / Math.max(v.followers, 100000)));
@@ -209,7 +229,8 @@ function uploadQuality(upload, row, ctx) {
     topicWeight,
     creatorWeight,
     celebrityFactor: celebrityFactor({mid: Number(row.mid), category}),
-    collectionFactor: collectionFactor({title})
+    collectionFactor: collectionFactor({title}),
+    varietyFactor: varietyFactor({title, category, staff: upload.staff})
   });
 }
 
@@ -251,7 +272,7 @@ function withDurations(board, batches) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {dailyRanking, quality, timeFactor, recommendScore, eligibleVideos, quantityFactor, durationFactor, withDurations, celebrityFactor};
+  module.exports = {dailyRanking, quality, timeFactor, recommendScore, eligibleVideos, quantityFactor, durationFactor, withDurations, celebrityFactor, varietyFactor};
   if (require.main === module) {
     const fs = require('node:fs');
     let ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));

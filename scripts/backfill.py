@@ -89,6 +89,9 @@ async def scan(mid, catalog, progress, checkpoint=lambda: None):
                     pages = item.get("pages")
                     if isinstance(pages, list) and len(pages) > 1 and isinstance(pages[0].get("duration"), int):
                         entry["p1_duration"] = pages[0]["duration"]
+                    staff = item.get("staff")
+                    if isinstance(staff, list) and len(staff) > 1:
+                        entry["staff"] = len(staff)
                     catalog[bvid] = entry
                     added += 1
                 except Exception as exc:

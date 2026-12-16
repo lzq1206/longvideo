@@ -160,6 +160,17 @@ test('small-creator breakout outranks big-creator mediocre upload and rarity wei
   assert.ok(quality(smallHit) > quality(bigMediocre) * 1.8);
 });
 
+test('varietyFactor divides multi-person and numbered variety shows by staff count or default 4', () => {
+  const {varietyFactor} = require('../ranking.js');
+  assert.equal(varietyFactor({title: '羊村第五季（1）：启动篇', category: '搞笑', staff: 10}), 1 / 10);
+  assert.equal(varietyFactor({title: '99%的人过不了第一关！！《下一个是谁6》05', category: '日常', staff: 7}), 1 / 7);
+  assert.equal(varietyFactor({title: '贱谍过家家（5）', category: '搞笑'}), 1 / 4);
+  assert.equal(varietyFactor({title: '说的什么玩意？（2）', category: '搞笑'}), 1 / 4);
+  assert.equal(varietyFactor({title: '戏耍小潮院长', category: '日常', staff: 5}), 1 / 5);
+  assert.equal(varietyFactor({title: '迷失东京', category: '出行', staff: 2}), 1);
+  assert.equal(varietyFactor({title: '深度科普（1）', category: '人文历史'}), 1);
+});
+
 test('timeFactor is separated from quality and boosts newly updated videos', () => {
   const {timeFactor, recommendScore} = require('../ranking.js');
   const v = works(1, 6);

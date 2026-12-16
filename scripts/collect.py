@@ -244,6 +244,58 @@ def creator_videos(mid, round_number, fallback=()):
     return works
 
 
+VARIETY_CATEGORIES = {"综艺", "搞笑", "日常", "娱乐杂谈", "娱乐粉丝创作", "明星综合", "美食测评"}
+VARIETY_TITLE = re.compile(
+    r"羊村|小羊村|羊庄|马家屯|下一个是谁|出发吧少年|谋\s*权\s*篡\s*位|小潮team|"
+    r"团综|综艺|真人秀|捉迷藏|躲猫猫|狼人杀|密室逃脱|大逃脱|谁是卧底|全员|"
+    r"挑战赛|运动会|嘉年华|团建|联欢会|城市大富翁|无间广场|贱谍过家家|躲狗狗|回村的诱惑|惊天动地",
+    re.I,
+)
+NUMBERED_VARIETY = re.compile(
+    r"[（(]\s*[0-9一二三四五六七八九十①②③④⑤⑥⑦⑧⑨⑩]+\s*[)）]|"
+    r"第[一二三四五六七八九十\d]+季\s*[（(【\[]?\s*\d{1,2}|"
+    r"[》】\]]\s*0?\d{1,2}(?:\s|$|[：:！!？?])|【[^】]{1,12}\s+0?\d{1,2}】"
+)
+
+
+def needs_staff_check(video):
+    if "staff" in video:
+        return False
+    if video.get("is_cooperation"):
+        return True
+    cat = video.get("category") or ""
+    title = video.get("title") or ""
+    return cat in VARIETY_CATEGORIES or bool(VARIETY_TITLE.search(title)) or bool(NUMBERED_VARIETY.search(title))
+
+
+def backfill_staff(values):
+    missing = [v for v in values if needs_staff_check(v)]
+    missing.sort(key=lambda v: (v.get("staff_checked", 0), -v.get("views", 0)))
+    for video in missing[:120]:
+        video["staff_checked"] = int(time.time())
+        try:
+            info = fetch("https://api.bilibili.com/x/web-interface/view?bvid=" + video["bvid"])
+            staff = info.get("staff")
+            video["staff"] = len(staff) if isinstance(staff, list) and len(staff) > 1 else 1
+            pages = info.get("pages")
+            if isinstance(pages, list) and pages:
+                video["parts"] = len(pages)
+                if len(pages) > 1:
+                    p1_dur = pages[0].get("duration")
+                    if isinstance(p1_dur, int):
+                        video["p1_duration"] = p1_dur
+                    if is_padded_pages(pages):
+                        video["padded_part"] = True
+            video.pop("staff_checked", None)
+            video.pop("is_cooperation", None)
+        except Exception as exc:
+            print(f"联合投稿人数查询失败 {video['bvid']}: {exc}", file=sys.stderr)
+            if any(code in str(exc) for code in ("412", "429", "-352")):
+                break
+        time.sleep(0.6)
+    print("待补参演人数数量", sum(needs_staff_check(v) for v in values))
+
+
 def backfill_parts(values):
     missing = [v for v in values if not v.get("parts") or (v.get("parts", 1) > 1 and "p1_duration" not in v)]
     missing.sort(key=lambda v: (v.get("parts_checked", 0), -v["duration"]))
@@ -443,6 +495,13 @@ def main():
             record = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
             if parts and parts > 1 and isinstance(prev_entry.get("p1_duration"), int):
                 record["p1_duration"] = prev_entry["p1_duration"]
+            raw_staff = item.get("staff")
+            if isinstance(raw_staff, list) and len(raw_staff) > 1:
+                record["staff"] = len(raw_staff)
+            elif isinstance(prev_entry.get("staff"), int) and prev_entry["staff"] >= 1:
+                record["staff"] = prev_entry["staff"]
+            elif (item.get("rights") or {}).get("is_cooperation") == 1:
+                record["is_cooperation"] = True
             videos[bvid] = record
             accepted += 1
         if source in sections:
@@ -453,6 +512,7 @@ def main():
     if not successful:
         raise SystemExit("未获取到任何榜单，保留已有目录")
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
+    backfill_staff(values)
     backfill_parts(values)
     values = [v for v in values if not excluded(v)]
     values.sort(key=lambda v: v["published"], reverse=True)

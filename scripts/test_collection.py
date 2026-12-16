@@ -215,3 +215,9 @@ class CompilationFilter(unittest.TestCase):
         ]:
             with self.subTest(title=title):
                 self.assertFalse(collect.excluded({"title": title}))
+
+    def test_needs_staff_check(self):
+        self.assertTrue(collect.needs_staff_check({"category": "搞笑", "title": "羊村（1）"}))
+        self.assertTrue(collect.needs_staff_check({"category": "人文历史", "title": "测试", "is_cooperation": True}))
+        self.assertFalse(collect.needs_staff_check({"category": "搞笑", "title": "羊村（1）", "staff": 10}))
+        self.assertFalse(collect.needs_staff_check({"category": "人文历史", "title": "迷失东京"}))
