@@ -77,7 +77,7 @@ def is_program(video):
 
 # Titles indicating compiled episodes, multi-work recaps, or one-sitting collections.
 COMPILATION_TITLE = re.compile(
-    r"合集|合辑|合刊|合订本|总集篇|大合集|精编版|整合版|"
+    r"合集|合辑|合刊|合订本|总集篇|大合集|精编版|整合版|全集|抢先版|抢先看|"
     r"一口气.{0,28}(?:看|追|读|刷|听|讲|说|盘|补|聊|撸|背完|回顾|速通|纯享|完整|连播|小时|分钟|细嗦)|"
     r"(?:一|1)次(?:性)?(?:看|刷|读|听|追)(?:完|爽|过瘾|个够|懂)|"
     r"(?:一集|一期|一条视频)(?:看|讲|聊|补|追|刷)完|"
@@ -85,16 +85,41 @@ COMPILATION_TITLE = re.compile(
     r"(?:映前|观前|看前|开播前).{0,10}(?:必看|必补|补课|补完|只需补|前史)|"
     r"(?:终极|极速|快速|零门槛|0门槛).{0,10}(?:补课|补完|速通|看懂)|"
     r"(?:速通|讲透|回顾|补完|补课|串讲|重温|细嗦|解说|盘点).{0,24}(?<!第)(?:[2-9]|[1-9]\d+|[两二三四五六七八九十百]+)\s*(?:部(?:电影|影视剧|剧集|作品|番|大片|动画)|季(?:剧|动画|番)?)|"
-    r"(?:[0-9一二三四五六七八九十百两]+)集全|全(?:[0-9一二三四五六七八九十百两]+)[季集]|【全集|解说.{0,20}全集|"
-    r"(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包|补完|速通)|"
+    r"(?:[0-9一二三四五六七八九十百两]+)集全|全(?:[0-9一二三四五六七八九十百两]+)[季集]|"
+    r"(?:整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包|补完|速通)|"
     r"打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|"
     r"(?:[0-9一二三四五六七八九十百两]+)季(?:全|连(?:讲|看|播|刷))|"
     r"(?:第)?[0-9零〇一二三四五六七八九十百两]+[季部]?[-—–~至到]+[0-9零〇一二三四五六七八九十百两]+[季部]",
     re.I,
 )
 
+# Multi-P videos whose P1 is shorter than 20 minutes or whose trailing parts are filler/bait.
+PADDED_PART_TITLE = re.compile(
+    r"后续|评论区|置顶|占时长|凑时长|水时长|防吞|防和谐|往期回顾|精彩回顾",
+    re.I,
+)
+
+
+def is_padded_pages(pages):
+    if not isinstance(pages, list) or len(pages) <= 1:
+        return False
+    p1_dur = pages[0].get("duration") if isinstance(pages[0], dict) else None
+    if isinstance(p1_dur, int) and p1_dur < 1200:
+        return True
+    for pg in pages[1:]:
+        if isinstance(pg, dict) and PADDED_PART_TITLE.search(pg.get("part") or ""):
+            return True
+    return False
+
 
 def excluded(video):
+    if video.get("padded_part"):
+        return True
+    p1_dur = video.get("p1_duration")
+    if isinstance(p1_dur, int) and p1_dur < 1200:
+        return True
+    if is_padded_pages(video.get("pages")):
+        return True
     category = resolve_category(video)
     title = video.get("title") or ""
     return bool(is_program(video) or COMPILATION_TITLE.search(title) or category in EXCLUDED_CATEGORIES or EXCLUDED_TITLE.search(title)
@@ -216,7 +241,7 @@ def creator_videos(mid, round_number, fallback=()):
 
 
 def backfill_parts(values):
-    missing = [v for v in values if not v.get("parts")]
+    missing = [v for v in values if not v.get("parts") or (v.get("parts", 1) > 1 and "p1_duration" not in v)]
     missing.sort(key=lambda v: (v.get("parts_checked", 0), -v["duration"]))
     for video in missing[:300]:
         video["parts_checked"] = int(time.time())
@@ -224,6 +249,12 @@ def backfill_parts(values):
             pages = fetch("https://api.bilibili.com/x/player/pagelist?bvid=" + video["bvid"])["list"]
             if pages:
                 video["parts"] = len(pages)
+                if len(pages) > 1:
+                    p1_dur = pages[0].get("duration")
+                    if isinstance(p1_dur, int):
+                        video["p1_duration"] = p1_dur
+                    if is_padded_pages(pages):
+                        video["padded_part"] = True
                 del video["parts_checked"]
         except Exception as exc:
             print(f"分P查询失败 {video['bvid']}: {exc}", file=sys.stderr)
@@ -402,9 +433,13 @@ def main():
             if source in creators and bvid not in previous_ids:
                 creator_added += 1
             parts = item.get("videos")
+            prev_entry = videos.get(bvid, {})
             if type(parts) is not int or parts < 1:
-                parts = videos.get(bvid, {}).get("parts")
-            videos[bvid] = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+                parts = prev_entry.get("parts")
+            record = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            if parts and parts > 1 and isinstance(prev_entry.get("p1_duration"), int):
+                record["p1_duration"] = prev_entry["p1_duration"]
+            videos[bvid] = record
             accepted += 1
         if source in sections:
             print(f"分区 {sections[source]} 候选 {len(data['list'])} 条，净增 {len(videos) - previous_size} 条")
@@ -415,6 +450,7 @@ def main():
         raise SystemExit("未获取到任何榜单，保留已有目录")
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     backfill_parts(values)
+    values = [v for v in values if not excluded(v)]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
     PATH.write_text(json.dumps({"updated": int(time.time()), "section_checked": section_history, "source": "B站热门、全站及分区排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")

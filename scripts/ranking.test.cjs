@@ -106,6 +106,8 @@ test('exclude 一口气 binge variants and multi-work recap/speedrun compilation
     '西方教会大分裂（总集篇）',
     '食界大厂发家史（100分钟合订本）',
     '漫威最夯神剧！复联5前必补！万字《洛基》全两季！',
+    '【热门抢先版】终于自由了！都等着吧',
+    '【木鱼微剧场】《红楼梦》（全集）',
   ];
   const kept = [
     '一口气爬上五千米雪山',
@@ -114,7 +116,12 @@ test('exclude 一口气 binge variants and multi-work recap/speedrun compilation
     '万字拆解《GTA》全系列【第一期】',
   ];
   const base = {author:'UP', mid:1, duration:2400, published:end-3600, category:'影视杂谈', views:600000, followers:100000, parts:1};
-  const videos = [...blocked, ...kept].map((title, i) => ({...base, bvid: 'BVtest' + i, title}));
+  const videos = [
+    ...blocked.map((title, i) => ({...base, bvid: 'BVtest' + i, title})),
+    {...base, bvid: 'BVpad1', title: '普通短剧', parts: 2, duration: 8254, p1_duration: 810},
+    {...base, bvid: 'BVpad2', title: '普通短剧二', parts: 2, duration: 8254, padded_part: true},
+    ...kept.map((title, i) => ({...base, bvid: 'BVkeep' + i, title})),
+  ];
   const result = eligibleVideos({videos}).map(v => v.title);
   assert.deepEqual(result, kept);
 });

@@ -82,10 +82,14 @@ async def scan(mid, catalog, progress, checkpoint=lambda: None):
                         continue
                     if followers is None:
                         followers = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}")["follower"]
-                    catalog[bvid] = dict(bvid=bvid, title=item["title"], cover=item["pic"], 
-                                         author=item["owner"]["name"], mid=mid, category=category,
-                                         followers=followers, duration=item["duration"], views=views,
-                                         published=item["pubdate"], parts=item["videos"])
+                    entry = dict(bvid=bvid, title=item["title"], cover=item["pic"],
+                                 author=item["owner"]["name"], mid=mid, category=category,
+                                 followers=followers, duration=item["duration"], views=views,
+                                 published=item["pubdate"], parts=item["videos"])
+                    pages = item.get("pages")
+                    if isinstance(pages, list) and len(pages) > 1 and isinstance(pages[0].get("duration"), int):
+                        entry["p1_duration"] = pages[0]["duration"]
+                    catalog[bvid] = entry
                     added += 1
                 except Exception as exc:
                     missing += 1

@@ -169,9 +169,30 @@ class CompilationFilter(unittest.TestCase):
             "挑战从上海走回深圳合集版",
             "全部剧情一集看完",
             "48集全",
+            "【热门抢先版】终于自由了！都等着吧",
+            "【木鱼微剧场】《红楼梦》（全集）",
         ]:
             with self.subTest(title=title):
                 self.assertTrue(collect.excluded({"title": title}))
+
+    def test_padded_multipart_videos(self):
+        # P1 < 20 min with huge filler P2
+        self.assertTrue(collect.excluded({
+            "title": "终于自由了！都等着吧",
+            "pages": [{"duration": 810, "part": "抢先版"}, {"duration": 7444, "part": "后续在评论区里"}],
+        }))
+        # P1 >= 20 min but trailing part is filler/comment-redirect
+        self.assertTrue(collect.excluded({
+            "title": "普通标题",
+            "pages": [{"duration": 1500, "part": "正片"}, {"duration": 5000, "part": "后续在评论区里"}],
+        }))
+        # Recorded p1_duration < 1200
+        self.assertTrue(collect.excluded({"title": "普通标题", "parts": 2, "p1_duration": 810}))
+        # Legitimate 2P long video where both parts are genuine long episodes
+        self.assertFalse(collect.excluded({
+            "title": "深度纪录片",
+            "pages": [{"duration": 1800, "part": "上集"}, {"duration": 2100, "part": "下集"}],
+        }))
 
     def test_original_works(self):
         for title in [
