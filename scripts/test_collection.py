@@ -152,13 +152,35 @@ class ProgrammeFilter(unittest.TestCase):
 
 class CompilationFilter(unittest.TestCase):
     def test_collection_titles(self):
-        for title in ["一口气看完全部剧情", "一口气2小时细嗦韩剧", "三季连讲",
-                      "挑战从上海走回深圳合集版", "全部剧情一集看完", "48集全"]:
+        for title in [
+            "一口气看完全部剧情",
+            "一口气2小时细嗦韩剧",
+            "《癫佬外传2》一口气纯享版【AI全民制作人】",
+            "一口气追完年度黑马韩剧《现在不是出轨的问题》",
+            "《复联5》补课像坐牢？0门槛速通16部电影，15部剧集，让你无缝衔接新剧情！",
+            "零门槛看懂《复联5》！两万字讲透《复联4》后33部影视剧！进影院前必看！",
+            "映前必看！20分钟《复联5》终极补课！看懂7年前因后果！！",
+            "漫威最夯神剧！复联5前必补！万字《洛基》全两季！",
+            "详细解说《浴血黑帮》1-5季！这部高分英剧神作一次看爽！",
+            "西方教会大分裂（总集篇）",
+            "食界大厂发家史（100分钟合订本）",
+            "三季连讲",
+            "两季连讲，爆肝60000字！",
+            "挑战从上海走回深圳合集版",
+            "全部剧情一集看完",
+            "48集全",
+        ]:
             with self.subTest(title=title):
                 self.assertTrue(collect.excluded({"title": title}))
 
     def test_original_works(self):
-        for title in ["一口气爬上五千米雪山", "万字拆解GTA全系列【第一期】",
-                      "细读经典：代价是你的全部人性", "火柴人VS动画师 第十一集"]:
+        for title in [
+            "一口气爬上五千米雪山",
+            "一口气了解伊朗经济",
+            "万字细嗦《信号》第二季第一期",
+            "万字拆解GTA全系列【第一期】",
+            "细读经典：代价是你的全部人性",
+            "火柴人VS动画师 第十一集",
+        ]:
             with self.subTest(title=title):
                 self.assertFalse(collect.excluded({"title": title}))

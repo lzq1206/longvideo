@@ -117,8 +117,7 @@ const dur = n =>
     .filter((_, i) => i || n >= 3600)
     .join(':');
 
-const score = v => quality(v) *
-  (0.1 + 0.9 / (1 + Math.max(0, (Date.now() / 1000 - v.published) / DAY_SEC) / 30));
+const score = v => recommendScore(v);
 
 const chinaDayStart = value => Date.parse(value + 'T00:00:00+08:00') / 1000;
 
@@ -351,9 +350,12 @@ function createCardElement(v, globalIdx, batchIdx) {
   foot.className = 'card-foot';
   const scoreRow = document.createElement('div');
   scoreRow.className = 'card-score-row';
-  scoreRow.innerHTML = `<span class="score-val">质量因子：${score(v).toFixed(2)}</span><span>粉丝 ${fmt(v.followers)}</span>`;
+  const qVal = quality(v);
+  const tVal = timeFactor(v);
+  const sVal = qVal * tVal;
+  scoreRow.innerHTML = `<span class="score-val">推荐 ${sVal.toFixed(2)}<span class="score-split"> · 质量 ${qVal.toFixed(2)} × 时效 ${tVal.toFixed(2)}</span></span><span>粉丝 ${fmt(v.followers)}</span>`;
   const partInfo = v.partCount ? `${v.partCount} P，平均 ${dur(Math.round(v.duration / v.partCount))}` : '分 P 数待核实，暂按 1 P 计分';
-  scoreRow.title = `${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · UP 主收录 ${v.creatorCount} 条 ×${v.creatorWeight.toFixed(2)} · ${v.celebrityFactor < 1 ? `明星内容 ×${v.celebrityFactor.toFixed(2)} · ` : ''}${partInfo}`;
+  scoreRow.title = `综合推荐 ${sVal.toFixed(2)} = 质量指数 ${qVal.toFixed(2)} × 时间指数 ${tVal.toFixed(2)} · ${topic(v)}权重 ×${v.topicWeight.toFixed(2)} · UP 主收录 ${v.creatorCount} 条 ×${v.creatorWeight.toFixed(2)} · ${v.celebrityFactor < 1 ? `明星内容 ×${v.celebrityFactor.toFixed(2)} · ` : ''}${partInfo}`;
   if (v.duration > maxScoredSeconds) scoreRow.title += ' · 总时长按 3 小时计分';
   if (v.collectionFactor < 1) scoreRow.title += ' · 疑似合集 ×0.12';
   foot.append(scoreRow);

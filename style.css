@@ -760,6 +760,11 @@ main {
   font-weight: 600;
 }
 
+.score-split {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
 /* Archival List View Mode */
 .masonry.list-mode {
   display: flex;

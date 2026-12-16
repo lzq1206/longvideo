@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from categories import resolve_category
+from collect import excluded
 
 
 def merge(latest, scan):
@@ -13,7 +14,8 @@ def merge(latest, scan):
         if not resolve_category(existing) and resolve_category(item):
             existing["category"] = resolve_category(item)
     progress = {**latest.get("progress", {}), **scan["progress"]}
-    return {**latest, "progress": progress, "videos": list(merged.values()),
+    videos = [v for v in merged.values() if not excluded(v)]
+    return {**latest, "progress": progress, "videos": videos,
             "updated": max(latest.get("updated", 0), scan["updated"])}
 
 

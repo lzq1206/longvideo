@@ -75,15 +75,21 @@ def is_program(video):
     return bool(REPOST_TITLE.search((video.get("title") or "").strip()))
 
 
-# Titles indicating compiled episodes or one-sitting collections.
+# Titles indicating compiled episodes, multi-work recaps, or one-sitting collections.
 COMPILATION_TITLE = re.compile(
-    r"合集|合辑|合刊|"
-    r"一口气.{0,28}(?:看|读|刷|听|讲|说|盘|补|聊|小时|分钟|细嗦)|"
-    r"(?:一|1)次(?:性)?(?:看|刷|读|听)完|一集看完|"
-    r"(?:[0-9一二三四五六七八九十百]+)集全|"
-    r"(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包)|"
+    r"合集|合辑|合刊|合订本|总集篇|大合集|精编版|整合版|"
+    r"一口气.{0,28}(?:看|追|读|刷|听|讲|说|盘|补|聊|撸|背完|回顾|速通|纯享|完整|连播|小时|分钟|细嗦)|"
+    r"(?:一|1)次(?:性)?(?:看|刷|读|听|追)(?:完|爽|过瘾|个够|懂)|"
+    r"(?:一集|一期|一条视频)(?:看|讲|聊|补|追|刷)完|"
+    r"无缝(?:衔接|连接)|"
+    r"(?:映前|观前|看前|开播前).{0,10}(?:必看|必补|补课|补完|只需补|前史)|"
+    r"(?:终极|极速|快速|零门槛|0门槛).{0,10}(?:补课|补完|速通|看懂)|"
+    r"(?:速通|讲透|回顾|补完|补课|串讲|重温|细嗦|解说|盘点).{0,24}(?<!第)(?:[2-9]|[1-9]\d+|[两二三四五六七八九十百]+)\s*(?:部(?:电影|影视剧|剧集|作品|番|大片|动画)|季(?:剧|动画|番)?)|"
+    r"(?:[0-9一二三四五六七八九十百两]+)集全|全(?:[0-9一二三四五六七八九十百两]+)[季集]|【全集|解说.{0,20}全集|"
+    r"(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包|补完|速通)|"
     r"打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|"
-    r"(?:[0-9一二三四五六七八九十]+)季连(?:讲|看|播)",
+    r"(?:[0-9一二三四五六七八九十百两]+)季(?:全|连(?:讲|看|播|刷))|"
+    r"(?:第)?[0-9零〇一二三四五六七八九十百两]+[季部]?[-—–~至到]+[0-9零〇一二三四五六七八九十百两]+[季部]",
     re.I,
 )
 
@@ -196,14 +202,14 @@ def creator_videos(mid, round_number, fallback=()):
             return []
         seed = fallback[round_number % len(fallback)]
         rows = fetch(API + "archive/related?bvid=" + seed)["list"]
-        return [row for row in rows if row.get("owner", {}).get("mid") == mid]
+        return [row for row in rows if row.get("owner", {}).get("mid") == mid and not excluded(row)]
     seeds = [v for v in works if (v.get("duration") or 0) >= 1200 and not excluded(v)] or works
     seed = seeds[round_number % len(seeds)].get("bvid", "")
     if re.fullmatch(r"BV[0-9A-Za-z]{10}", seed):
         time.sleep(1)
         try:
             related = fetch(API + "archive/related?bvid=" + seed)["list"]
-            works.extend(item for item in related if item.get("owner", {}).get("mid") == mid)
+            works.extend(item for item in related if item.get("owner", {}).get("mid") == mid and not excluded(item))
         except Exception as exc:
             print(f"百大 UP {mid} 相关推荐失败: {exc}", file=sys.stderr)
     return works

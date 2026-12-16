@@ -17,7 +17,22 @@ const excludedTitle = new RegExp(
   'i'
 );
 
-const compilationTitle = /合集|合辑|合刊|一口气.{0,28}(?:看|读|刷|听|讲|说|盘|补|聊|小时|分钟|细嗦)|(?:一|1)次(?:性)?(?:看|刷|读|听)完|一集看完|(?:[0-9一二三四五六七八九十百]+)集全|(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包)|打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|(?:[0-9一二三四五六七八九十]+)季连(?:讲|看|播)/i;
+const compilationTitle = new RegExp(
+  '合集|合辑|合刊|合订本|总集篇|大合集|精编版|整合版|' +
+  '一口气.{0,28}(?:看|追|读|刷|听|讲|说|盘|补|聊|撸|背完|回顾|速通|纯享|完整|连播|小时|分钟|细嗦)|' +
+  '(?:一|1)次(?:性)?(?:看|刷|读|听|追)(?:完|爽|过瘾|个够|懂)|' +
+  '(?:一集|一期|一条视频)(?:看|讲|聊|补|追|刷)完|' +
+  '无缝(?:衔接|连接)|' +
+  '(?:映前|观前|看前|开播前).{0,10}(?:必看|必补|补课|补完|只需补|前史)|' +
+  '(?:终极|极速|快速|零门槛|0门槛).{0,10}(?:补课|补完|速通|看懂)|' +
+  '(?:速通|讲透|回顾|补完|补课|串讲|重温|细嗦|解说|盘点).{0,24}(?<!第)(?:[2-9]|[1-9]\\d+|[两二三四五六七八九十百]+)\\s*(?:部(?:电影|影视剧|剧集|作品|番|大片|动画)|季(?:剧|动画|番)?)|' +
+  '(?:[0-9一二三四五六七八九十百两]+)集全|全(?:[0-9一二三四五六七八九十百两]+)[季集]|【全集|解说.{0,20}全集|' +
+  '(?:全集|整季|全季|全系列).{0,8}(?:连播|看完|解说|完整版|打包|补完|速通)|' +
+  '打包(?:看|解说|合集)|(?:全剧|全季|全部剧情).{0,8}(?:看完|解说|连播)|' +
+  '(?:[0-9一二三四五六七八九十百两]+)季(?:全|连(?:讲|看|播|刷))|' +
+  '(?:第)?[0-9零〇一二三四五六七八九十百两]+[季部]?[-—–~至到]+[0-9零〇一二三四五六七八九十百两]+[季部]',
+  'i'
+);
 
 const gameCategory = new RegExp("游戏|电竞|电子竞技|手游|网游|单机|主机|桌游|音游|GMV|MUGEN", 'i');
 const gamePreview = new RegExp("前瞻|预告|先导片|实机(?:演示|展示|玩法|首曝)|抢先(?:看|试玩|体验)|首曝|首测|试玩|游戏内容介绍|新游速递|新作发布|发布会|直面会|体验服|测试服|爆料|初窥|版本发布|开发者直播|showcase|trailer|preview", 'i');
@@ -83,6 +98,16 @@ const quality = v =>
   (Math.min(v.duration, maxScoredSeconds) / (v.partCount || 1) / 1200) * v.collectionFactor * v.topicWeight * v.creatorWeight * v.celebrityFactor *
   (1 + Math.log1p(v.views / 500000)) *
   (1 + Math.log1p(v.followers / 100000));
+
+// Time index is decoupled from intrinsic quality and boosts newly updated videos.
+function timeFactor(v, now = Date.now()) {
+  const days = Math.max(0, (now / 1000 - v.published) / 86400);
+  return 0.08 + 0.92 / (1 + days / 14) + 1.5 / (1 + days / 3);
+}
+
+function recommendScore(v, now = Date.now()) {
+  return quality(v) * timeFactor(v, now);
+}
 
 function eligibleVideos(data) {
   return (Array.isArray(data.videos) ? data.videos : []).filter(
@@ -172,7 +197,7 @@ function withDurations(board, batches) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {dailyRanking, quality, quantityFactor, durationFactor, withDurations, celebrityFactor};
+  module.exports = {dailyRanking, quality, timeFactor, recommendScore, eligibleVideos, quantityFactor, durationFactor, withDurations, celebrityFactor};
   if (require.main === module) {
     const fs = require('node:fs');
     let ranking = dailyRanking(JSON.parse(fs.readFileSync('_site/data/videos.json', 'utf8')));

@@ -82,7 +82,7 @@ test('duration cap precedes part division and collection penalty applies only on
   v[2].duration = 36000;
   v[2].parts = 2;
   v[3].title = '10 小时纯享，完整读懂《金刚经》';
-  v[4].title = '第一季（1一10 集完整版）一次性看过瘾';
+  v[4].title = '第一季（1一10 集完整版）';
   v[5].title = '第十一集完整版';
   v[6].title = '第一季（1-10 集完整版）';
   v[7].title = '独立访谈完整版';
@@ -91,4 +91,58 @@ test('duration cap precedes part division and collection penalty applies only on
   assert.equal(quality(v[2]),quality(v[0])/2);
   for (const i of [3,4,6]) assert.ok(Math.abs(quality(v[i])/quality(v[0]) - 0.12)<1e-10);
   assert.equal(durationFactor(36000),durationFactor(10800));
+});
+
+test('exclude 一口气 binge variants and multi-work recap/speedrun compilations', () => {
+  const {eligibleVideos} = require('../ranking.js');
+  const blocked = [
+    '《癫佬外传2》一口气纯享版【AI全民制作人】',
+    '一口气追完年度黑马韩剧《现在不是出轨的问题》',
+    '《复联5》补课像坐牢？0门槛速通16部电影，15部剧集，让你无缝衔接新剧情！',
+    '零门槛看懂《复联5》！两万字讲透《复联4》后33部影视剧！进影院前必看！',
+    '映前必看！20分钟《复联5》终极补课！看懂7年前因后果！！',
+    '第一季（1一10 集完整版）一次性看过瘾',
+    '详细解说《浴血黑帮》1-5季！这部高分英剧神作一次看爽！',
+    '西方教会大分裂（总集篇）',
+    '食界大厂发家史（100分钟合订本）',
+    '漫威最夯神剧！复联5前必补！万字《洛基》全两季！',
+  ];
+  const kept = [
+    '一口气爬上五千米雪山',
+    '一口气了解伊朗经济',
+    '万字细嗦《信号》第二季第一期',
+    '万字拆解《GTA》全系列【第一期】',
+  ];
+  const base = {author:'UP', mid:1, duration:2400, published:end-3600, category:'影视杂谈', views:600000, followers:100000, parts:1};
+  const videos = [...blocked, ...kept].map((title, i) => ({...base, bvid: 'BVtest' + i, title}));
+  const result = eligibleVideos({videos}).map(v => v.title);
+  assert.deepEqual(result, kept);
+});
+
+test('timeFactor is separated from quality and boosts newly updated videos', () => {
+  const {timeFactor, recommendScore} = require('../ranking.js');
+  const v = works(1, 6);
+  v[0].published = end;
+  v[1].published = end - 86400;
+  v[2].published = end - 3 * 86400;
+  v[3].published = end - 7 * 86400;
+  v[4].published = end - 30 * 86400;
+  v[5].published = end - 365 * 86400;
+  const nowMs = end * 1000;
+  dailyRanking({videos: works(1, 6)}, now);
+  // Assign weights on a fresh copy via eligibleVideos + dailyRanking
+  const sample = v.map(x => ({...x, duration: 2400, published: end - 100}));
+  dailyRanking({videos: sample}, now);
+  const t0 = timeFactor(v[0], nowMs);
+  const t1 = timeFactor(v[1], nowMs);
+  const t3 = timeFactor(v[2], nowMs);
+  const t7 = timeFactor(v[3], nowMs);
+  const t30 = timeFactor(v[4], nowMs);
+  const t365 = timeFactor(v[5], nowMs);
+  assert.ok(Math.abs(t0 - 2.5) < 1e-12);
+  assert.ok(t1 > 2.0 && t3 > 1.5 && t7 > 1.1);
+  assert.ok(t0 > t1 && t1 > t3 && t3 > t7 && t7 > t30 && t30 > t365 && t365 > 0.08);
+  assert.ok(t1 / t30 > 3.5);
+  assert.equal(recommendScore(sample[0], nowMs), quality(sample[0]) * timeFactor(sample[0], nowMs));
+  assert.equal(quality(sample[0]), quality({...sample[0], published: end - 365 * 86400}));
 });
