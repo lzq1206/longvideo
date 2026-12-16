@@ -34,20 +34,35 @@ test('rapidly diminishing bonus', () => {
   assert.ok(quantityFactor(60) < 1.2 && quantityFactor(60) > 1.19);
 });
 
-test('duration includes rejected shorts, preserves five works and leaves incomplete creators unranked', () => {
+test('duration and mean quality include unselected uploads, preserve five works and leave incomplete creators unranked', () => {
   const {withDurations, durationFactor} = require('../ranking.js');
-  const videos = [...works(1,6), ...works(2,6), ...works(3,6)];
+  const v1 = works(1, 6), v2 = works(2, 6), v3 = works(3, 6);
+  const videos = [...v1, ...v2, ...v3];
   const base = dailyRanking({videos}, now);
+  const shorts = Array.from({length: 24}, (_, i) => ({
+    bvid: 'BV1s' + i, title: '短片' + i, duration: 387, views: 50000, category: '出行'
+  }));
+  const all1 = [...v1.map(v => ({bvid: v.bvid, title: v.title, duration: v.duration, views: v.views, category: v.category})), ...shorts];
+  const all2 = v2.map(v => ({bvid: v.bvid, title: v.title, duration: v.duration, views: v.views, category: v.category}));
+  const sec1 = all1.reduce((s, v) => s + v.duration, 0);
+  const sec2 = all2.reduce((s, v) => s + v.duration, 0);
   const ranked = withDurations(base, [{start, end, results: {
-    1: {uploads: 30, seconds: 18000, shorts: 24},
-    2: {uploads: 6, seconds: 8700, shorts: 0}
+    1: {uploads: 30, seconds: sec1, shorts: 24, videos: all1},
+    2: {uploads: 6, seconds: sec2, shorts: 0, videos: all2},
+    3: {uploads: 6, seconds: sec2, shorts: 0} // missing videos and allMean -> stays pending
   }}]);
   assert.deepEqual(ranked.rows.map(r=>r.mid), ['2','1']);
   assert.equal(ranked.pending[0].mid,'3');
   const one = ranked.rows[1];
-  assert.equal(one.averageSeconds, 600);
-  assert.equal(one.score, one.mean * one.factor * (2/3));
-  assert.deepEqual(one.top,base.rows.find(r=>r.mid==='1').top);
+  const two = ranked.rows[0];
+  const base1 = base.rows.find(r=>r.mid==='1');
+  const base2 = base.rows.find(r=>r.mid==='2');
+  assert.equal(one.videos, undefined);
+  assert.ok(one.mean < base1.mean);
+  assert.equal(one.allMean, one.mean);
+  assert.ok(Math.abs(two.mean - base2.mean) < 1e-12);
+  assert.equal(one.score, one.mean * one.factor * one.lengthFactor);
+  assert.deepEqual(one.top, base1.top);
   assert.equal(durationFactor(1200),1);
   assert.equal(durationFactor(2400),4/3);
   assert.throws(()=>withDurations(base,[{start:0,end,results:{}}]));

@@ -92,6 +92,7 @@ function assignWeights(catalog) {
     v.creatorWeight = rarityWeight(v.creatorCount, 1.5, 4);
     v.partCount = Number.isSafeInteger(v.parts) && v.parts > 0 ? v.parts : null;
   }
+  return {topics, creators};
 }
 
 const quality = v =>
@@ -141,7 +142,9 @@ function dailyRanking(data, now = Date.now()) {
   const end = Math.floor((now / 1000 + 28800) / day) * day - 28800;
   const start = end - 365 * day;
   const catalog = [...new Map(eligibleVideos(data).map(v => [v.bvid, v])).values()];
-  assignWeights(catalog);
+  const {topics, creators} = assignWeights(catalog);
+  const byBvid = new Map(catalog.map(v => [v.bvid, v]));
+  const followersByMid = new Map();
   const groups = new Map();
   for (const v of catalog) {
     if (v.published < start || v.published >= end || !(v.mid > 0)) continue;
@@ -153,7 +156,9 @@ function dailyRanking(data, now = Date.now()) {
   for (const [mid, works] of groups) {
     const count = works.length;
     if (count < 6) continue;
-    const author = works.reduce((a,b) => a.published > b.published ? a : b).author;
+    const latest = works.reduce((a,b) => a.published > b.published ? a : b);
+    const author = latest.author;
+    followersByMid.set(mid, latest.followers);
     const rated = works.map(v => ({ v, value: quality(v) }));
     const mean = rated.reduce((sum, item) => sum + item.value, 0) / count;
     const factor = quantityFactor(count);
@@ -166,7 +171,9 @@ function dailyRanking(data, now = Date.now()) {
   }
   rows.sort((a,b) => b.score - a.score || b.mean - a.mean || Number(a.mid) - Number(b.mid));
   rows.forEach((row, i) => { row.rank = i + 1; });
-  return {start, end, rows};
+  const board = {start, end, rows};
+  Object.defineProperty(board, '_context', {value: {topics, creators, byBvid, followersByMid}});
+  return board;
 }
 
 function durationFactor(seconds) {
@@ -174,13 +181,38 @@ function durationFactor(seconds) {
   return 2 * capped / (capped + 1200);
 }
 
-// Never infer all-upload duration from selected works or a partial page.
+function uploadQuality(upload, row, ctx) {
+  if (ctx?.byBvid.has(upload.bvid)) return quality(ctx.byBvid.get(upload.bvid));
+  const key = topic(upload);
+  const topicCount = ctx?.topics.get(key) || 0;
+  const topicWeight = (topicCount > 0 ? rarityWeight(topicCount, 2.5, 12) : 1) * (gameCategory.test(key) ? 0.12 : 1);
+  const creatorCount = ctx?.creators.get(row.mid) || row.count;
+  const creatorWeight = rarityWeight(creatorCount, 1.5, 4);
+  const title = typeof upload.title === 'string' ? upload.title : '';
+  const category = upload.category || '';
+  return quality({
+    duration: upload.duration,
+    partCount: Number.isSafeInteger(upload.parts) && upload.parts > 0 ? upload.parts : 1,
+    views: Number.isFinite(upload.views) && upload.views >= 0 ? upload.views : 0,
+    followers: ctx?.followersByMid.get(row.mid) ?? 0,
+    title,
+    category,
+    mid: Number(row.mid),
+    topicWeight,
+    creatorWeight,
+    celebrityFactor: celebrityFactor({mid: Number(row.mid), category}),
+    collectionFactor: collectionFactor({title})
+  });
+}
+
+// Never infer all-upload duration or quality from selected works or a partial page.
 function withDurations(board, batches) {
   const stats = new Map();
   for (const batch of batches) {
     if (batch.start !== board.start || batch.end !== board.end) throw new Error('统计窗口不一致');
     for (const [mid, stat] of Object.entries(batch.results)) stats.set(mid, stat);
   }
+  const ctx = board._context;
   const rows = [], pending = [];
   for (const row of board.rows) {
     const stat = stats.get(row.mid);
@@ -189,9 +221,21 @@ function withDurations(board, batches) {
       pending.push({mid: row.mid, author: row.author});
       continue;
     }
+    let allMean = null;
+    if (Array.isArray(stat.videos) && stat.videos.length === stat.uploads &&
+        stat.videos.every(u => Number.isSafeInteger(u.duration) && u.duration > 0)) {
+      const totalQuality = stat.videos.reduce((sum, u) => sum + uploadQuality(u, row, ctx), 0);
+      allMean = totalQuality / stat.uploads;
+    } else if (Number.isFinite(stat.allMean) && stat.allMean > 0) {
+      allMean = stat.allMean;
+    } else {
+      pending.push({mid: row.mid, author: row.author});
+      continue;
+    }
+    const {videos: _ignored, ...summary} = stat;
     const averageSeconds = stat.seconds / stat.uploads;
     const lengthFactor = durationFactor(averageSeconds);
-    rows.push({...row, ...stat, averageSeconds, lengthFactor, score: row.mean * row.factor * lengthFactor});
+    rows.push({...row, ...summary, mean: allMean, allMean, averageSeconds, lengthFactor, score: allMean * row.factor * lengthFactor});
   }
   rows.sort((a,b) => b.score - a.score || b.mean - a.mean || Number(a.mid) - Number(b.mid));
   rows.forEach((row,i) => { row.rank = i + 1; });
@@ -209,8 +253,10 @@ if (typeof module !== 'undefined') {
       const previous = JSON.parse(fs.readFileSync('data/creators.json', 'utf8'));
       if (previous.end === ranking.end) {
         const results = {};
-        for (const {mid, uploads, seconds, shorts, unavailable = 0} of previous.rows) {
-          if (uploads) results[mid] = {uploads, seconds, shorts, unavailable};
+        for (const {mid, uploads, seconds, shorts, unavailable = 0, allMean} of previous.rows) {
+          if (uploads && Number.isFinite(allMean) && allMean > 0) {
+            results[mid] = {uploads, seconds, shorts, unavailable, allMean};
+          }
         }
         batches.unshift({start: previous.start, end: previous.end, results});
       }

@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+from categories import resolve_category
+
 
 def seconds(value):
     parts = str(value).split(':')
@@ -15,6 +17,14 @@ def seconds(value):
     if not total:
         raise ValueError('zero length')
     return total
+
+
+def parse_views(value):
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
+    return 0
 
 
 async def scan(account, start, end, delay=1.4):
@@ -51,8 +61,12 @@ async def scan(account, start, end, delay=1.4):
             dates.append(ts)
             seen.add(bv)
             if start <= ts < end and bv not in posted:
+                row_cat = resolve_category(row, typeid=row.get('typeid'))
+                views = parse_views(row.get('play'))
+                title = row.get('title') or ''
+                parts = None
                 try:
-                    posted[bv] = seconds(row.get('length'))
+                    dur = seconds(row.get('length'))
                 except ValueError:
                     from bilibili_api import video
                     await asyncio.sleep(delay)
@@ -66,7 +80,17 @@ async def scan(account, start, end, delay=1.4):
                         raise
                     if detail.get('bvid') != bv or not detail.get('duration', 0) > 0:
                         raise ValueError(f'unknown duration {bv}')
-                    posted[bv] = int(detail['duration'])
+                    dur = int(detail['duration'])
+                    views = parse_views((detail.get('stat') or {}).get('view')) or views
+                    title = detail.get('title') or title
+                    row_cat = resolve_category(detail, fallback=row_cat, typeid=row.get('typeid'))
+                    raw_parts = detail.get('videos')
+                    if isinstance(raw_parts, int) and raw_parts > 0:
+                        parts = raw_parts
+                entry = {'bvid': bv, 'title': title, 'duration': dur, 'views': views, 'category': row_cat}
+                if parts:
+                    entry['parts'] = parts
+                posted[bv] = entry
         # Space uploads are ordered newest first. Ignore an isolated old pin.
         past_window = len(dates) >= 2 and max(dates[-2:]) < start
         if past_window or len(seen) == expected:
@@ -74,8 +98,14 @@ async def scan(account, start, end, delay=1.4):
         if len(seen) == before or page * 30 >= expected or len(rows) < 30:
             raise ValueError(f'incomplete pagination {len(seen)}/{expected}')
         page += 1
-    return {'unavailable': len(unavailable - posted.keys()), 'uploads': len(posted), 'seconds': sum(posted.values()),
-            'shorts': sum(t < 1200 for t in posted.values())}
+    videos = list(posted.values())
+    return {
+        'unavailable': len(unavailable - posted.keys()),
+        'uploads': len(videos),
+        'seconds': sum(v['duration'] for v in videos),
+        'shorts': sum(v['duration'] < 1200 for v in videos),
+        'videos': videos,
+    }
 
 
 async def main(shard, shards):
@@ -84,10 +114,10 @@ async def main(shard, shards):
     out = Path(f'durations-{shard}.json')
     results = {}
     def save():
-        out.write_text(json.dumps(dict(start=board['start'], end=board['end'], results=results)))
+        out.write_text(json.dumps(dict(start=board['start'], end=board['end'], results=results), ensure_ascii=False))
     save()
     previous = json.loads(Path('data/creators.json').read_text())
-    done = {r['mid'] for r in previous['rows'] if r.get('uploads')} if previous['end'] == board['end'] else set()
+    done = {r['mid'] for r in previous['rows'] if r.get('uploads') and r.get('allMean') is not None} if previous['end'] == board['end'] else set()
     pending = [r for r in board['rows'] if r['mid'] not in done][shard::shards]
     for attempt in range(2):
         failed = []
@@ -99,7 +129,8 @@ async def main(shard, shards):
                     raise ValueError(f"only {stat['uploads']} of at least {row['count']}")
                 results[mid] = stat
                 save()
-                print(mid, row['author'], stat, flush=True)
+                summary = {k: v for k, v in stat.items() if k != 'videos'}
+                print(mid, row['author'], summary, flush=True)
             except Exception as exc:
                 print(mid, row['author'], str(exc).splitlines()[0][:100], flush=True)
                 failed.append(row)
