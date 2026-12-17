@@ -83,10 +83,43 @@ class CreatorFallback(unittest.TestCase):
     def test_no_pinned_video(self):
         rows = [{"owner": {"mid": 7}}, {"owner": {"mid": 42}}]
         with patch.object(collect, "fetch", side_effect=[
-            {"list": []}, RuntimeError("53016"), {"list": rows}
+            {"list": []}, RuntimeError("53016"), {"items_lists": {}}, {"list": rows}
         ]) as fetch:
             self.assertEqual(collect.creator_videos(42, 0, ["BV1pZ4y1r7uz"]), [rows[1]])
             self.assertTrue(fetch.call_args.args[0].endswith("bvid=BV1pZ4y1r7uz"))
+
+    def test_season_fallback_discovers_creator_without_pin(self):
+        detail = {"bvid": "BV1HckXzrEGi", "title": "深度纪录片", "duration": 3000,
+                  "stat": {"view": 640000}, "owner": {"mid": 42, "name": "UP"}, "tid": 250, "pubdate": 1700000000}
+        seasons_resp = {"items_lists": {"seasons_list": [{
+            "meta": {"season_id": 1, "total": 1},
+            "archives": [{"bvid": "BV1HckXzrEGi", "title": "深度纪录片", "duration": 3000, "stat": {"view": 640000}, "pubdate": 1700000000}]
+        }]}}
+        with patch.object(collect, "fetch", side_effect=[
+            {"list": []}, RuntimeError("53016"), seasons_resp, detail, {"list": []}
+        ]), patch.object(collect.time, "sleep"):
+            works = collect.creator_videos(42, 0, [])
+            self.assertEqual([w["bvid"] for w in works], ["BV1HckXzrEGi"])
+
+    def test_watchlist_promotes_slow_burn_video(self):
+        now = 1800000000
+        wl = {
+            "BV1slow12345": {"published": now - 5 * 86400, "checked": 0},
+            "BV1old123456": {"published": now - 40 * 86400, "checked": 0},
+        }
+        videos = {}
+        detail = {
+            "bvid": "BV1slow12345", "title": "慢热长片", "pic": "https://i0.hdslb.com/a.jpg",
+            "duration": 3000, "stat": {"view": 650000}, "owner": {"mid": 42, "name": "UP"},
+            "tid": 250, "pubdate": now - 5 * 86400, "pages": [{"duration": 3000, "part": "P1"}],
+        }
+        with patch.object(collect, "fetch", side_effect=[detail]), \
+                patch.object(collect.time, "time", return_value=now), \
+                patch.object(collect.time, "sleep"):
+            remaining = collect.check_watchlist(wl, videos, {}, {42: 500000}, {})
+        self.assertIn("BV1slow12345", videos)
+        self.assertEqual(videos["BV1slow12345"]["views"], 650000)
+        self.assertEqual(remaining, {})
 
     def test_official_short_film_is_not_a_walkthrough(self):
         self.assertEqual(resolve_category({"tid": 256}), "短片")

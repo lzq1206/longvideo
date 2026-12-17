@@ -212,6 +212,64 @@ POWER_UP = {
 }
 
 
+CURATED_CREATORS = (
+    286737038,  # 十七岁歌手想打中单
+)
+
+WATCHLIST_MIN_VIEWS = 100000
+WATCHLIST_WINDOW = 30 * 86400
+WATCHLIST_MAX = 400
+WATCHLIST_BATCH = 35
+
+
+def season_videos(mid, max_seasons=4):
+    """Fetch long-form candidates from a creator's public space seasons (no WBI required)."""
+    try:
+        data = fetch(f"https://api.bilibili.com/x/polymer/web-space/seasons_series_list?mid={mid}&page_num=1&page_size=20")
+    except Exception as exc:
+        print(f"UP主 {mid} 合集列表获取失败: {exc}", file=sys.stderr)
+        return []
+    seasons = (data.get("items_lists") or {}).get("seasons_list") or []
+    archives = {}
+    for season in seasons[:max_seasons]:
+        meta = season.get("meta") or {}
+        sid = meta.get("season_id")
+        rows = list(season.get("archives") or [])
+        if sid and (meta.get("total") or 0) > len(rows):
+            time.sleep(0.5)
+            try:
+                full = fetch(f"https://api.bilibili.com/x/polymer/web-space/seasons_archives_list?mid={mid}&season_id={sid}&page_num=1&page_size=30")
+                rows = list(full.get("archives") or rows)
+            except Exception as exc:
+                print(f"UP主 {mid} 合集 {sid} 获取失败: {exc}", file=sys.stderr)
+        for row in rows:
+            bvid = row.get("bvid")
+            if bvid and bvid not in archives:
+                archives[bvid] = row
+    works = []
+    cutoff = time.time() - WATCHLIST_WINDOW
+    for row in archives.values():
+        dur = row.get("duration") or 0
+        views = (row.get("stat") or {}).get("view") or 0
+        if not isinstance(dur, int) or dur < 1200 or not isinstance(views, int) or views < WATCHLIST_MIN_VIEWS:
+            continue
+        if excluded(row):
+            continue
+        if views >= 500000:
+            time.sleep(0.5)
+            try:
+                detail = fetch(API + "view?bvid=" + row["bvid"])
+                if detail.get("owner", {}).get("mid") == mid and not excluded(detail):
+                    works.append(detail)
+            except Exception as exc:
+                print(f"合集视频详情失败 {row['bvid']}: {exc}", file=sys.stderr)
+                if any(code in str(exc) for code in ("412", "429", "-352")):
+                    break
+        elif (row.get("pubdate") or 0) >= cutoff:
+            works.append({**row, "owner": {"mid": mid, "name": ""}})
+    return works
+
+
 def creator_videos(mid, round_number, fallback=()):
     if mid in PROGRAM_ACCOUNTS:
         return []
@@ -226,7 +284,9 @@ def creator_videos(mid, round_number, fallback=()):
             if "53016" not in str(exc):
                 raise
     if not works:
-        # With no pin, seed recommendations from a previously verified upload.
+        works = season_videos(mid)
+    if not works:
+        # With no pin or public seasons, seed recommendations from a previously verified upload.
         if not fallback:
             return []
         seed = fallback[round_number % len(fallback)]
@@ -242,6 +302,93 @@ def creator_videos(mid, round_number, fallback=()):
         except Exception as exc:
             print(f"百大 UP {mid} 相关推荐失败: {exc}", file=sys.stderr)
     return works
+
+
+def prune_watchlist(watchlist, videos, now=None):
+    now = now or int(time.time())
+    cutoff = now - WATCHLIST_WINDOW
+    kept = {
+        bvid: entry for bvid, entry in watchlist.items()
+        if bvid not in videos
+        and isinstance(entry, dict)
+        and isinstance(entry.get("published"), int)
+        and entry["published"] >= cutoff
+        and re.fullmatch(r"BV[0-9A-Za-z]+", bvid)
+    }
+    if len(kept) > WATCHLIST_MAX:
+        top = sorted(kept.items(), key=lambda kv: kv[1]["published"], reverse=True)[:WATCHLIST_MAX]
+        kept = dict(top)
+    return kept
+
+
+def check_watchlist(watchlist, videos, known, cached_fans, checked):
+    """Recheck slow-burn recent long videos and promote any that crossed 500k views."""
+    now = int(time.time())
+    watchlist = prune_watchlist(watchlist, videos, now)
+    order = sorted(watchlist.items(), key=lambda kv: (kv[1].get("checked", 0), -kv[1]["published"]))
+    promoted = 0
+    for bvid, entry in order[:WATCHLIST_BATCH]:
+        entry["checked"] = now
+        try:
+            info = fetch(API + "view?bvid=" + bvid)
+        except Exception as exc:
+            msg = str(exc)
+            if any(code in msg for code in ("-404", "62002")):
+                watchlist.pop(bvid, None)
+                continue
+            print(f"观察池复查失败 {bvid}: {exc}", file=sys.stderr)
+            if any(code in msg for code in ("412", "429", "-352")):
+                break
+            time.sleep(0.6)
+            continue
+        duration = info.get("duration")
+        views = (info.get("stat") or {}).get("view")
+        owner = info.get("owner") or {}
+        mid = owner.get("mid")
+        pubdate = info.get("pubdate") or entry["published"]
+        cat = resolve_category(info, fallback=known.get(bvid, ""))
+        if (not isinstance(duration, int) or duration < 1200 or not isinstance(views, int)
+                or not isinstance(mid, int) or mid <= 0 or is_program(info)
+                or excluded({**info, "category": cat})):
+            watchlist.pop(bvid, None)
+            time.sleep(0.5)
+            continue
+        if views < 500000:
+            time.sleep(0.5)
+            continue
+        if mid not in checked:
+            if mid in cached_fans:
+                checked[mid] = cached_fans[mid]
+            else:
+                try:
+                    follower = fetch(f"https://api.bilibili.com/x/relation/stat?vmid={mid}").get("follower")
+                    if isinstance(follower, int) and follower >= 0:
+                        checked[mid] = follower
+                except Exception as exc:
+                    print(f"UP主 {mid} 粉丝数请求失败: {exc}", file=sys.stderr)
+                time.sleep(0.4)
+        followers = checked.get(mid)
+        if followers is None:
+            time.sleep(0.5)
+            continue
+        pages = info.get("pages") or []
+        parts = len(pages) if pages else (info.get("videos") if isinstance(info.get("videos"), int) and info.get("videos") > 0 else 1)
+        record = {
+            "parts": parts, "bvid": bvid, "title": info.get("title", ""),
+            "cover": info.get("pic", ""), "author": owner.get("name", ""),
+            "mid": mid, "category": cat, "followers": followers,
+            "duration": duration, "views": views, "published": pubdate,
+        }
+        if len(pages) > 1 and isinstance(pages[0].get("duration"), int):
+            record["p1_duration"] = pages[0]["duration"]
+        staff = info.get("staff")
+        record["staff"] = len(staff) if isinstance(staff, list) and len(staff) > 1 else 1
+        videos[bvid] = record
+        watchlist.pop(bvid, None)
+        promoted += 1
+        time.sleep(0.5)
+    print(f"慢热观察池复查转正 {promoted} 条，池内剩余 {len(watchlist)} 条")
+    return watchlist
 
 
 VARIETY_CATEGORIES = {"综艺", "搞笑", "日常", "娱乐杂谈", "娱乐粉丝创作", "明星综合", "美食测评"}
@@ -349,6 +496,7 @@ def main():
         if v.get("bvid") in known:
             v["category"] = known[v["bvid"]]
     history = snapshot.get("weekly_next_check", {})
+    watchlist = dict(snapshot.get("watchlist") or {})
     videos = {v["bvid"]: v for v in previous if isinstance(v, dict) and v.get("bvid")}
     cached_fans = {v["mid"]: v["followers"] for v in previous if isinstance(v.get("mid"), int) and isinstance(v.get("followers"), int) and v["followers"] >= 0}
     for group in archives:
@@ -368,11 +516,11 @@ def main():
     section_time = int(time.time())
     weekly = weekly_sources(history)
     sources.extend(["popular/precious", *weekly])
-    # Rotate through older videos, with at most one seed per creator per run.
+    # Rotate through both older and recent videos for related recommendations (1 seed per creator).
     explored = snapshot.get("related_checked", {})
     related = {}
     authors = set()
-    cutoff = time.time() - 30 * 86400
+    cutoff = time.time() - WATCHLIST_WINDOW
     for video in sorted(previous, key=lambda v: (explored.get(v["bvid"], 0), v["published"])):
         if video["published"] > cutoff or video["mid"] in authors or excluded(video):
             continue
@@ -382,6 +530,18 @@ def main():
         related[f"archive/related?bvid={bvid}"] = bvid
         authors.add(video["mid"])
         if len(related) == 6:
+            break
+    recent_seeds = 0
+    for video in sorted(previous, key=lambda v: (explored.get(v["bvid"], 0), -v.get("views", 0))):
+        if video["published"] <= cutoff or video["mid"] in authors or excluded(video):
+            continue
+        bvid = video["bvid"]
+        if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
+            continue
+        related[f"archive/related?bvid={bvid}"] = bvid
+        authors.add(video["mid"])
+        recent_seeds += 1
+        if recent_seeds == 6:
             break
     sources.extend(related)
     rotation = snapshot.get("power_up_rotation", 0)
@@ -404,6 +564,22 @@ def main():
             if mid not in creators.values():
                 creators[f"power-up/{year}"] = mid
                 break
+    # Also rotate active non-Power-UP long-video creators and curated creators.
+    power_mids = {m for mids in pools.values() for m in mids}
+    active_counts = {}
+    for v in previous:
+        m = v.get("mid")
+        if isinstance(m, int) and m > 0 and m not in power_mids and m not in PROGRAM_ACCOUNTS and not excluded(v):
+            active_counts[m] = active_counts.get(m, 0) + 1
+    active_pool = list(CURATED_CREATORS) + [
+        m for m, cnt in sorted(active_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if cnt >= 2 and m not in CURATED_CREATORS
+    ]
+    if active_pool:
+        for slot in range(min(3, len(active_pool))):
+            mid = active_pool[(rotation * 3 + slot) % len(active_pool)]
+            if mid not in creators.values():
+                creators[f"active-creator/{slot}"] = mid
     seeds_by_mid = {mid: {} for mid in creators.values()}
     for group in [snapshot, *archives]:
         for v in group.get("videos", []):
@@ -453,7 +629,13 @@ def main():
         for item in data["list"]:
             duration, views = item.get("duration"), item.get("stat", {}).get("view")
             mid, bvid = item.get("owner", {}).get("mid"), item.get("bvid", "")
-            if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or views < 500000 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not item.get("pubdate"):
+            pubdate = item.get("pubdate")
+            if not isinstance(duration, int) or not isinstance(views, int) or duration < 1200 or not isinstance(mid, int) or mid <= 0 or not re.fullmatch(r"BV[0-9A-Za-z]+", bvid) or not isinstance(pubdate, int) or pubdate <= 0:
+                continue
+            if views < 500000:
+                if (views >= WATCHLIST_MIN_VIEWS and pubdate >= cutoff and bvid not in videos
+                        and not is_program(item) and not excluded({**item, "category": resolve_category(item, fallback=known.get(bvid, ""))})):
+                    watchlist.setdefault(bvid, {"published": pubdate, "checked": 0})
                 continue
             # Filter the raw response before requesting any additional metadata.
             if is_program(item):
@@ -492,7 +674,7 @@ def main():
             prev_entry = videos.get(bvid, {})
             if type(parts) is not int or parts < 1:
                 parts = prev_entry.get("parts")
-            record = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": item["pubdate"]}
+            record = {"parts": parts, "bvid": bvid, "title": item.get("title", ""), "cover": item.get("pic", ""), "author": item.get("owner", {}).get("name", ""), "mid": mid, "category": category, "followers": followers, "duration": duration, "views": views, "published": pubdate}
             if parts and parts > 1 and isinstance(prev_entry.get("p1_duration"), int):
                 record["p1_duration"] = prev_entry["p1_duration"]
             raw_staff = item.get("staff")
@@ -503,6 +685,7 @@ def main():
             elif (item.get("rights") or {}).get("is_cooperation") == 1:
                 record["is_cooperation"] = True
             videos[bvid] = record
+            watchlist.pop(bvid, None)
             accepted += 1
         if source in sections:
             print(f"分区 {sections[source]} 候选 {len(data['list'])} 条，净增 {len(videos) - previous_size} 条")
@@ -511,13 +694,14 @@ def main():
         time.sleep(1)
     if not successful:
         raise SystemExit("未获取到任何榜单，保留已有目录")
+    watchlist = check_watchlist(watchlist, videos, known, cached_fans, checked)
     values = [v for v in videos.values() if not excluded(v) and v.get("published", 0) > 0 and v.get("duration", 0) >= 1200 and v.get("views", 0) >= 500000 and isinstance(v.get("followers"), int) and v["followers"] >= 0]
     backfill_staff(values)
     backfill_parts(values)
     values = [v for v in values if not excluded(v)]
     values.sort(key=lambda v: v["published"], reverse=True)
     PATH.parent.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps({"updated": int(time.time()), "section_checked": section_history, "source": "B站热门、全站及分区排行、每周必看、入站必刷、相关推荐及历年百大精选", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    PATH.write_text(json.dumps({"updated": int(time.time()), "section_checked": section_history, "source": "B站热门、全站及分区排行、每周必看、入站必刷、双路相关推荐、慢热观察池及优质UP主合集", "power_up_rotation": rotation + 1, "weekly_next_check": history, "related_checked": explored, "watchlist": watchlist, "videos": values, "follower_failures": failures}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     added = sum(v["bvid"] not in previous_ids for v in values)
     print(f"历年百大独立新增 {creator_added} 条")
     print(f"本次更新 {accepted} 条，新增 {added} 条，粉丝请求失败 {failures} 次，目录共 {len(values)} 条")
